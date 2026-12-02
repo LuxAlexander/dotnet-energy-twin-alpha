@@ -509,7 +509,7 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
     private async Task<StartStepResult> StartBrokerCoreAsync()
     {
         var composeDirectory = Path.Combine(_repoRoot, "docker");
-        var (fileName, arguments) = ComposeCommand(composeDirectory);
+        var (fileName, arguments) = ComposeCommand();
         if (fileName is null)
             return new StartStepResult("broker", false, "docker wurde nicht gefunden — Docker Desktop installiert und läuft?");
 
@@ -525,6 +525,7 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
+            SimulatorCompose.ProtectOtherServices(psi);
             using var process = Process.Start(psi);
             if (process is null) return new StartStepResult("broker", false, "docker compose konnte nicht gestartet werden.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
@@ -552,10 +553,12 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
         return new StartStepResult("broker", true, $"docker compose: Broker gestartet oder bereits laufend.{note}");
     }
 
-    private static (string? FileName, string Arguments) ComposeCommand(string composeDirectory)
+    private static (string? FileName, string Arguments) ComposeCommand()
     {
+        var context = OperatingSystem.IsWindows() ? "--context desktop-linux " : "";
+        var arguments = $"{context}compose --project-name {SimulatorCompose.Project} --file docker-compose.yml up --detach rabbitmq influxdb";
         if (RunCapture("docker", "version --format \"{{.Client.Version}}\"", 15) is not null)
-            return ("docker", "compose up -d");
+            return ("docker", arguments);
         var candidates = new[]
         {
             Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\Docker\Docker\resources\bin\docker.exe"),
@@ -564,8 +567,8 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
             "/usr/bin/docker",
         };
         foreach (var candidate in candidates)
-            if (File.Exists(candidate)) return (candidate, "compose up -d");
-        return (null, "compose up -d");
+            if (File.Exists(candidate)) return (candidate, arguments);
+        return (null, arguments);
     }
 
     private static string? FirstLine(string text)

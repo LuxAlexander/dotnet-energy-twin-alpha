@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Devices.Common.Control;
 using EnergySimulator.Simulation;
@@ -77,7 +75,8 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         {
             if (!File.Exists(Path.Combine(directory, "startup.json"))) return null;
             var startup = JsonSerializer.Deserialize<InstanceConfig>(File.ReadAllText(Path.Combine(directory, "startup.json")));
-            if (startup?.Pv is null || container.GetProperty("Name").GetString() != "/" + ContainerName(startup.Id))
+            if (startup?.Pv is null || !labels.TryGetProperty(DeviceLabel, out var device) || device.GetString() != startup.Id
+                || !new SimulatorCompose("pv", startup.Id).Matches(container, labels))
                 return null;
             return (Path.Combine(directory, "control"), startup);
         }
@@ -88,9 +87,9 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         return null;
     }
 
-    private async Task<string?> RemoveStoppedContainerAsync(string id, CancellationToken cancellationToken)
+    private async Task<string?> RemoveStoppedContainerAsync(string id, string name, CancellationToken cancellationToken)
     {
-        var inspected = await DockerAsync(["container", "inspect", ContainerName(id)], cancellationToken);
+        var inspected = await DockerAsync(["container", "inspect", name], cancellationToken);
         if (!inspected.Success) return null;
         using var json = JsonDocument.Parse(inspected.Output);
         var container = json.RootElement[0];
@@ -148,7 +147,9 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
 
         var directory = Path.Combine(RunsDirectory, Guid.NewGuid().ToString("N"));
         var controlDirectory = Path.Combine(directory, "control");
+        var compose = new SimulatorCompose("pv", config.Id);
         string? containerId = null;
+        var creationAttempted = false;
         var started = false;
         try
         {
@@ -157,8 +158,9 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
             logical.Modbus = logical.Modbus with { Bind = "127.0.0.1" };
             var hostOutput = Path.GetFullPath(logical.OutputDirectory, ProcessManager.FindRoot());
             Directory.CreateDirectory(hostOutput);
-            if (await RemoveStoppedContainerAsync(config.Id, token) is { } conflict)
-                return new(config.Id, false, conflict);
+            foreach (var name in new[] { compose.ContainerName, compose.LegacyName })
+                if (await RemoveStoppedContainerAsync(config.Id, name, token) is { } conflict)
+                    return new(config.Id, false, conflict);
             Directory.CreateDirectory(controlDirectory);
             await File.WriteAllTextAsync(Path.Combine(directory, "startup.json"),
                 JsonSerializer.Serialize(config with { Pv = logical }), token);
@@ -171,19 +173,25 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
             if (runtime.WeatherUrl is { } weather && Uri.TryCreate(weather, UriKind.Absolute, out var url) && url.IsLoopback)
                 runtime.WeatherUrl = new UriBuilder(url) { Host = "host.docker.internal" }.Uri.AbsoluteUri;
 
-            var result = await DockerAsync([
-                "create", "--pull", "never", "--name", ContainerName(config.Id),
-                "--label", $"{RunLabel}={Path.GetFileName(directory)}",
-                "--label", $"{DeviceLabel}={config.Id}", "--restart", "no",
-                "--env", "ENERGYTWIN_PV_CONTAINER_CONTROL=1",
-                "--publish", $"127.0.0.1:{modbusPort}:{modbusPort}", "--publish", $"127.0.0.1::{ContainerControlPort}",
-                "--mount", BindMount(hostOutput, DataTarget),
-                "--mount", BindMount(controlDirectory, ControlTarget),
-                Image, .. PvStartup.Arguments(config with { Pv = runtime })
-            ], token);
-            if (IsContainerId(result.Output.Trim())) containerId = result.Output.Trim();
+            var definition = await compose.WriteAsync(directory, Image, RunLabel, DeviceLabel, "ENERGYTWIN_PV_CONTAINER_CONTROL",
+                modbusPort, SimulationConfig.ContainerControlPort, hostOutput, DataTarget, controlDirectory, ControlTarget,
+                PvStartup.Arguments(config with { Pv = runtime }), token);
+            creationAttempted = true;
+            var result = await DockerAsync(compose.CreateArguments(definition), token);
+            var inspected = await DockerAsync(["container", "inspect", compose.ContainerName], CancellationToken.None, TimeSpan.FromSeconds(5));
+            if (inspected.Success)
+            {
+                using var inspect = JsonDocument.Parse(inspected.Output);
+                var container = inspect.RootElement[0];
+                if (ReadOwner(container)?.ControlDirectory == controlDirectory && container.GetProperty("Id").GetString() is { } ownedId
+                    && IsContainerId(ownedId)) containerId = ownedId;
+            }
+            if (containerId is null && inspected.Error.Contains("No such container", StringComparison.OrdinalIgnoreCase))
+                creationAttempted = false;
             if (!result.Success || containerId is null)
-                return new(config.Id, false, $"PV-Container konnte nicht angelegt werden. {result.Detail}");
+                return new(config.Id, false, result.Success ? "Der neue PV-Container konnte nicht eindeutig zugeordnet werden."
+                    : $"PV-Container konnte über Compose nicht angelegt werden. {result.Detail}");
+            // Nur den gerade geprüften Container starten, nie alle Services des Projekts.
             var launch = await DockerAsync(["start", containerId], token);
             if (!launch.Success)
                 return new(config.Id, false, $"PV-Container konnte nicht gestartet werden. {launch.Detail}");
@@ -219,7 +227,7 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
                 var removed = await DockerAsync(["rm", containerId], CancellationToken.None);
                 if (removed.Success) DeleteRunFiles(controlDirectory);
             }
-            else if (!started && containerId is null) DeleteRunFiles(controlDirectory);
+            else if (!creationAttempted) DeleteRunFiles(controlDirectory);
         }
     }
 
@@ -262,6 +270,8 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
             if (Directory.Exists(directory))
             {
                 File.Delete(Path.Combine(directory, "startup.json"));
+                File.Delete(Path.Combine(directory, "compose.json"));
+                File.Delete(Path.Combine(directory, "compose.env"));
                 Directory.Delete(directory);
             }
         }
@@ -271,16 +281,12 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         }
     }
 
-    private static string BindMount(string path, string target) =>
-        $"\"type=bind\",\"source={path.Replace("\"", "\"\"")}\",\"target={target}\"";
 
     private static bool IsLoopback(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
         || (IPAddress.TryParse(host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
 
     private static bool IsContainerId(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
 
-    private static string ContainerName(string id) =>
-        "energytwin-pv-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))).ToLowerInvariant()[..24];
 
     private static async Task<DockerResult> DockerAsync(string[] arguments, CancellationToken cancellationToken,
         TimeSpan? commandTimeout = null)
@@ -293,6 +299,7 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        SimulatorCompose.ProtectOtherServices(info);
         if (OperatingSystem.IsWindows())
         {
             info.ArgumentList.Add("--context");

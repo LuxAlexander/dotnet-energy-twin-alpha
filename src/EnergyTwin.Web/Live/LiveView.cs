@@ -80,9 +80,7 @@ public static class LiveView
             ],
             ModuleKind.Charger =>
             [
-                Live("wirkleistung", "Gesamtleistung", "kW", "blue", "Beide Anschlüsse"),
-                Live("punkt_1_leistung", "Leistung Anschluss 1", "kW", "blue", "Live"),
-                Live("punkt_2_leistung", "Leistung Anschluss 2", "kW", "blue", "Live")
+                Live("wirkleistung", "Gesamtleistung", "kW", "blue", "Beide Anschlüsse")
             ],
             ModuleKind.ColdStore =>
             [
@@ -99,6 +97,7 @@ public static class LiveView
     {
         ModuleKind.Pv => [("wirkleistung", "Wirkleistung", "chart-line")],
         ModuleKind.Battery => [("wirkleistung", "Lade-/Entladeleistung", "chart-line")],
+        ModuleKind.Charger => [("punkt_1_leistung", "Ladepunkt 1", "chart-line"), ("punkt_2_leistung", "Ladepunkt 2", "chart-target")],
         ModuleKind.ColdStore => [("raumtemperatur", "Ist-Temperatur", "chart-line"), ("solltemperatur", "Solltemperatur", "chart-target")],
         _ => []
     };
@@ -107,12 +106,14 @@ public static class LiveView
     public static string ChartTitle(ModuleKind kind) => kind switch
     {
         ModuleKind.Battery => "Lade- und Entladeleistung",
+        ModuleKind.Charger => "Ladeleistung je Anschluss",
         ModuleKind.ColdStore => "Ist- und Solltemperatur",
         _ => "PV-Leistungsverlauf"
     };
     public static string ChartDescription(ModuleKind kind) => kind switch
     {
         ModuleKind.Battery => "Positiv: Laden · Negativ: Entladen.",
+        ModuleKind.Charger => "Beide Ladepunkte auf derselben virtuellen Zeitachse.",
         ModuleKind.ColdStore => "Durchgezogen: Ist · gestrichelt: Soll.",
         _ => "Negative Wirkleistung bedeutet Einspeisung."
     };

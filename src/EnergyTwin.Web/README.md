@@ -1,6 +1,6 @@
 # EnergyTwin.Web – lokale Bedienoberfläche
 
-**Stand:** 2026-11-22. Blazor Interactive Server mit Anlagenübersicht, Fehlerdiagnose, Instanzstart, Containerstart für PV, Kühlhaus und Ladesäule sowie bestätigter Bedienung.
+**Stand:** 2026-12-01. Blazor Interactive Server mit Vorführ-Startseite, Simulatorseiten mit Live-Diagrammen, Fehlerdiagnose, Instanzverwaltung und bestätigter Bedienung.
 
 ## Start
 
@@ -19,10 +19,16 @@ Browser gespeichert. Unter „Module und Geräte“ lässt sich jede Kategorie e
 
 ## Anlagenübersicht und Fehlerdiagnose
 
-Die Startseite zeigt gestartete Feldgeräte, Fehlermeldungen und die MQTT-Verbindung. Geräte mit Fehlern
-stehen oben und lassen sich mit „Mit Fehlern“ filtern. Über die Gerätekarten lassen sich Instanzen öffnen
-und einzeln starten. „Messwerte anzeigen“ klappt auf der Karte den letzten MQTT-Datensatz mit Registerwerten,
-Empfangszeit, Qualität und JSON auf. Die Infrastruktur hat einen eigenen Abschnitt.
+Der Leitstand bündelt die virtuelle Uhr mit Master-Steuerung, den Verbindungsstatus von Master, MQTT und Gateway,
+eine kompakte Anlagenbilanz sowie aktuelle Störungen. Die vier Karten für PV, Batterie, Ladesäule und Kühlhaus
+zeigen den Betriebsstatus; „Instanz auswählen“ öffnet bei mehreren Geräten die Liste. Einzelmesswerte und
+Diagramme stehen weiterhin nur auf den Simulatorseiten. Einzelne Instanzen werden in ihren Einstellungen gestartet.
+
+Die Anlagenbilanz summiert die Wirkleistung in kW: PV, Lade- und Kühlverbrauch sowie Speicherleistung (positiv
+beim Laden, negativ beim Entladen). Positiver Gesamtsaldo bedeutet rechnerischen Netzbezug, negativer Überschuss;
+der Saldo ist kein Messwert am Netzanschluss. Berücksichtigt werden aktuelle, gültige Gateway-Messwerte des
+bestätigten Master-Laufs. Fehlt bei erkannten aktiven bzw. erreichbaren Feldgeräten ein verwendbarer Messwert,
+zeigt die Bilanz „Unvollständig“ und keinen Gesamtsaldo.
 
 „Fehlerdiagnose“ zeigt erkannte Gerätestörungen, Verbindungsprobleme und fehlgeschlagene Starts mit einem
 Link zur betroffenen Instanz. Gesunde und regulär gestoppte Geräte erscheinen dort nicht. Gespeicherte
@@ -30,8 +36,8 @@ Startfehlermeldungen lassen sich ausblenden und verschwinden nach einem erfolgre
 
 ## Live-Empfang
 
-„MQTT-Nachrichten“ öffnet Status- und andere Topics aus RabbitMQ samt Suche. Messwerte zu Feldgeräten
-mit einer Karte in der Anlagenübersicht stehen dort direkt auf der Karte.
+„MQTT-Nachrichten“ öffnet MQTT-Topics aus RabbitMQ samt Suche und Rohdaten. Live-Kennzahlen und Register
+eines Feldgeräts stehen auf seiner Simulatorseite.
 Für Gerätedaten das Gateway starten, für Wetterdaten den Wetterdienst. Der Start über die Web-App aktiviert Wetter-MQTT.
 Die Anzeige enthält Messwerte mit Einheit, virtuelle Zeit, Lauf, Sequenz, Qualität,
 reale Empfangszeit sowie die empfangene JSON-Nachricht zur Diagnose.
@@ -66,25 +72,26 @@ PV-Befehle verwenden den lokalen Steuerzugang. Master-Befehle werden wie unten b
 
 ## Live-Verläufe und gerätespezifische Live-Ansichten
 
-Die `/module/{Id}`-Ansichten zeigen Live-Daten, sobald für die Kennung Gerätenachrichten empfangen werden:
-Kennzahlen, Verbrauch dekodierender Registerwerte unter „Register" und gerätespezifische Verläufe
-(PV/Wirkleistung, Batterie/Lade- und Entladeleistung, Kühlhaus/Ist- und Solltemperatur) mit virtueller Zeit.
-Ladesäule zeigt beide Anschlüsse getrennt, Wetter zeigt alle fünf Standorte, Gateway zeigt seine Statusnachricht.
-Ohne passende Nachrichten erscheinen die bestehenden, ausdrücklich als Beispiel bezeichneten Ansichten.
+Die Ansichten unter `/module/{Id}` zeigen Live-Kennzahlen, dekodierte Register unter „Register“ und je Gerät
+einen passenden Verlauf: PV-Wirkleistung, Lade- und Entladeleistung der Batterie, Leistung je Ladepunkt
+oder Ist- und Solltemperatur beim Kühlhaus. Ohne passende Nachrichten zeigen die vier Geräteseiten einen
+Leerzustand statt Beispielwerten. Wetter zeigt alle fünf Standorte; Gateway zeigt seine Statusnachricht.
+
+Das Diagramm nutzt die tatsächlichen Abstände auf der virtuellen Zeitachse. Zeitfenster: gesamter verfügbarer
+Verlauf, letzte Stunde, letzte 6 oder 24 Stunden, jeweils bezogen auf den jüngsten gespeicherten Messzeitpunkt.
+Maus-Tooltip, Tastaturregler und Tabelle zeigen Werte je Zeitstempel. Fehlende Werte werden als Lücken
+dargestellt und nicht als Null eingetragen.
 
 Der begrenzte Verlaufsspeicher `Live/LiveTrends.cs` hält je Messwert-Schlüssel bis zu 720 Punkte im Webdienst
-(browserunabhängig, konfigurierbar über `Live:History:MaxPoints`), ohne dauerhafte Speicherung; ein WebSocket-/Dienst-Neustart leert ihn.
-X-Achse ist die virtuelle Simulationszeit; ein Wechsel der Laufkennung beginnt eine neue Kurve. Punkte ohne
-numerischen Wert werden nicht übernommen; Metadaten (Sequenz, Qualität) bleiben der Nachricht entnommen.
-Fehlende Seitenzahlen ersetzt der Ringpuffer durch den letzten Stand; Charts zeigen neue Läufe als Trennung der Kurven.
+(browserunabhängig, konfigurierbar über `Live:History:MaxPoints`), ohne dauerhafte Speicherung. Nur ein Neustart
+des Webdienstes leert den gesamten Speicher; beim Wechsel der Laufkennung beginnt die gezeigte Kurve neu.
 
 ## Short Info und Moduldetails
 
 `/short-info` zeigt die konfigurierten Instanzen als filterbare Karten mit jeweils einem aktuellen Kurzinfo-Wert.
 Bei fehlenden, veralteten oder ungültigen Messdaten zeigt die Karte „Keine aktuellen Live-Daten“. Der bisherige
-Pfad `/vorschau` öffnet dieselbe Seite. `/module/{Id}` wechselt zwischen Live-Daten (wenn vorhanden)
-und gekennzeichneten Beispielansichten für PV, Batterie und Kühlhaus. Ladesäulen-Anschlüsse, Wetter und Infrastruktur
-haben eigene Darstellungen.
+Pfad `/vorschau` öffnet dieselbe Seite. Auf den Simulatorseiten sind Live-Übersicht, Bedienung, Einstellungen
+und Register getrennt. Wetter und Infrastruktur haben eigene Darstellungen.
 Der PreviewCatalog ist kein Laufzeitspeicher und dient als Beispielfallback.
 
 ## Instanzverwaltung und Prozessverwaltung
@@ -112,7 +119,7 @@ bereits extern, wird das Modul übersprungen (Meldung pro Modul). Ein laufendes 
 mit der aktuellen Geräteliste neu gestartet, damit neue Anlagen Live-Daten liefern. Sichere Wiedererkennung nach
 Neustart bleibt auf Port+Kommandozeile beschränkt. Der verwaltete Master startet mit `--mqtt`; Pause/Fortsetzen ist bei frischem Master-Status verfügbar.
 Tempoänderung und neuer Lauf stehen auf der Masterseite bereit. Prozessprotokolle liegen unter
-`%TEMP%\energytwin-web\<Kennung>.log`. Der Startknopf für RabbitMQ auf der Startseite verwendet Docker Compose.
+`%TEMP%\energytwin-web\<Kennung>.log`. Der Startknopf unter „RabbitMQ → Einstellungen“ verwendet Docker Compose.
 Beim Starten, Beenden oder Löschen einer Geräteinstanz wird ein
 laufendes Gateway mit der aktuellen Geräteliste neu gestartet, damit neue Anlagen ohne manuellen Neustart
 Live-Daten liefern.
@@ -124,8 +131,13 @@ Geräteseite die jeweiligen Werte nebeneinander. „Jetzt neu starten“ überni
 nach Bestätigung. Falls der Neustart nach dem Beenden fehlschlägt, kann die vorige Konfiguration wieder
 gestartet werden.
 
-PV-, Kühlhaus- und Ladesäulen-Instanzen startet die Web-App als Linux-Container in Docker Desktop. Fehlende
-Images (`energytwin/pv:lb04`, `energytwin/kh:lb04`, `energytwin/dc:lb04`) erstellt sie beim Start automatisch aus dem vollständigen
+PV-, Kühlhaus- und Ladesäulen-Instanzen legt die Web-App als Linux-Compose-Services im Projekt `energytwin` an.
+Docker Desktop zeigt sie in derselben Gruppe wie RabbitMQ und InfluxDB. Jede Instanz erhält einen eigenen Service
+und einen lesbaren Namen. Bereits laufende Altcontainer werden weiter erkannt und nicht automatisch neu erstellt.
+Der Batteriespeicher bleibt ein lokaler Prozess. Betriebsdetails und Hinweise zur Umstellung stehen in der
+[Docker-Anleitung](../../docker/README.md#simulatoren-im-compose-projekt).
+
+Fehlende Images (`energytwin/pv:lb04`, `energytwin/kh:lb04`, `energytwin/dc:lb04`) erstellt sie beim Start automatisch aus dem vollständigen
 Repository (höchstens zehn Minuten Buildzeit). Docker Desktop muss mit Linux-Containern laufen; für den
 ersten Build ist Internet erforderlich. Vorhandene Images werden weiterverwendet. Beim Neustart erfolgt
 die Bereitstellung vor dem Stoppen des laufenden Geräts. Buildfehler stehen in der Rückmeldung und
@@ -163,9 +175,9 @@ Die Geräte-ID bleibt fest. Modbus bleibt bei Starts aus der Web-App aktiv und �
 Bei mehrfach gemeldeter Kennung ist die Bedienung gesperrt.
 Details zur [Umsetzung der Gerätebearbeitung](../../docs/Umsetzung-Geraetebearbeitung.md).
 
-### Live-Bedienung in der Übersicht
+### Live-Bedienung auf den Simulatorseiten
 
-Die Übersicht bietet PV-Reinigung und Störungsstatus, Batteriemodus und Sollleistung, die Bedienung beider
+Der Reiter „Bedienung“ bietet PV-Reinigung und Störungsstatus, Batteriemodus und Sollleistung, die Bedienung beider
 Ladepunkte sowie Solltemperatur und Tür des Kühlhauses. Die Rückmeldung kommt vom Simulator. Die Bedienung
 ist auch ohne MQTT-Messwerte verfügbar, sobald ein eindeutiger lokaler Geräteprozess erkannt wird.
 Weitere Aktionen und Startwerte stehen im Reiter „Einstellungen“.

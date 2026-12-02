@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Devices.Common.Control;
 using EnergyTwin.Web.Presentation;
@@ -93,7 +91,8 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
             if (!File.Exists(Path.Combine(directory, "startup.json"))) return null;
             var startup = JsonSerializer.Deserialize<InstanceConfig>(File.ReadAllText(Path.Combine(directory, "startup.json")));
             if (startup is not { Equipment: not null } || startup.Kind != profile.Kind
-                || container.GetProperty("Name").GetString() != "/" + ContainerName(startup.Id))
+                || !labels.TryGetProperty(_deviceLabel, out var device) || device.GetString() != startup.Id
+                || !new SimulatorCompose(profile.Short, startup.Id).Matches(container, labels))
                 return null;
             return (Path.Combine(directory, "control"), startup);
         }
@@ -104,9 +103,9 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
         return null;
     }
 
-    private async Task<string?> RemoveStoppedContainerAsync(string id, CancellationToken cancellationToken)
+    private async Task<string?> RemoveStoppedContainerAsync(string id, string name, CancellationToken cancellationToken)
     {
-        var inspected = await DockerAsync(["container", "inspect", ContainerName(id)], cancellationToken);
+        var inspected = await DockerAsync(["container", "inspect", name], cancellationToken);
         if (!inspected.Success) return null;
         using var json = JsonDocument.Parse(inspected.Output);
         var container = json.RootElement[0];
@@ -164,7 +163,9 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
 
         var directory = Path.Combine(RunsDirectory, Guid.NewGuid().ToString("N"));
         var controlDirectory = Path.Combine(directory, "control");
+        var compose = new SimulatorCompose(profile.Short, config.Id);
         string? containerId = null;
+        var creationAttempted = false;
         var started = false;
         try
         {
@@ -173,8 +174,9 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
             logical = logical with { Modbus = logical.Modbus with { Bind = "127.0.0.1" } };
             var hostOutput = Path.GetFullPath(logical.OutputDirectory, ProcessManager.FindRoot());
             Directory.CreateDirectory(hostOutput);
-            if (await RemoveStoppedContainerAsync(config.Id, token) is { } conflict)
-                return new(config.Id, false, conflict);
+            foreach (var name in new[] { compose.ContainerName, compose.LegacyName })
+                if (await RemoveStoppedContainerAsync(config.Id, name, token) is { } conflict)
+                    return new(config.Id, false, conflict);
             Directory.CreateDirectory(controlDirectory);
             await File.WriteAllTextAsync(Path.Combine(directory, "startup.json"),
                 JsonSerializer.Serialize(config with { Equipment = logical }), token);
@@ -192,19 +194,25 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
                         : logical.Weather,
             };
 
-            var result = await DockerAsync([
-                "create", "--pull", "never", "--name", ContainerName(config.Id),
-                "--label", $"{_runLabel}={Path.GetFileName(directory)}",
-                "--label", $"{_deviceLabel}={config.Id}", "--restart", "no",
-                "--env", $"{profile.ControlEnvironment}=1",
-                "--publish", $"127.0.0.1:{modbusPort}:{modbusPort}", "--publish", $"127.0.0.1::{_containerControlPort}",
-                "--mount", BindMount(hostOutput, DataTarget),
-                "--mount", BindMount(controlDirectory, ControlTarget),
-                profile.Image, .. EquipmentOptions.Arguments(config with { Equipment = runtime })
-            ], token);
-            if (IsContainerId(result.Output.Trim())) containerId = result.Output.Trim();
+            var definition = await compose.WriteAsync(directory, profile.Image, _runLabel, _deviceLabel, profile.ControlEnvironment,
+                modbusPort, profile.ControlPort, hostOutput, DataTarget, controlDirectory, ControlTarget,
+                EquipmentOptions.Arguments(config with { Equipment = runtime }), token);
+            creationAttempted = true;
+            var result = await DockerAsync(compose.CreateArguments(definition), token);
+            var inspected = await DockerAsync(["container", "inspect", compose.ContainerName], CancellationToken.None, TimeSpan.FromSeconds(5));
+            if (inspected.Success)
+            {
+                using var inspect = JsonDocument.Parse(inspected.Output);
+                var container = inspect.RootElement[0];
+                if (ReadOwner(container)?.ControlDirectory == controlDirectory && container.GetProperty("Id").GetString() is { } ownedId
+                    && IsContainerId(ownedId)) containerId = ownedId;
+            }
+            if (containerId is null && inspected.Error.Contains("No such container", StringComparison.OrdinalIgnoreCase))
+                creationAttempted = false;
             if (!result.Success || containerId is null)
-                return new(config.Id, false, $"{Name}-Container konnte nicht angelegt werden. {result.Detail}");
+                return new(config.Id, false, result.Success ? $"Der neue {Name}-Container konnte nicht eindeutig zugeordnet werden."
+                    : $"{Name}-Container konnte über Compose nicht angelegt werden. {result.Detail}");
+            // Nur den gerade geprüften Container starten, nie alle Services des Projekts.
             var launch = await DockerAsync(["start", containerId], token);
             if (!launch.Success)
                 return new(config.Id, false, $"{Name}-Container konnte nicht gestartet werden. {launch.Detail}");
@@ -241,7 +249,7 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
                 var removed = await DockerAsync(["rm", containerId], CancellationToken.None);
                 if (removed.Success) DeleteRunFiles(controlDirectory);
             }
-            else if (!started && containerId is null) DeleteRunFiles(controlDirectory);
+            else if (!creationAttempted) DeleteRunFiles(controlDirectory);
         }
     }
 
@@ -284,6 +292,8 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
             if (Directory.Exists(directory))
             {
                 File.Delete(Path.Combine(directory, "startup.json"));
+                File.Delete(Path.Combine(directory, "compose.json"));
+                File.Delete(Path.Combine(directory, "compose.env"));
                 Directory.Delete(directory);
             }
         }
@@ -293,16 +303,12 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
         }
     }
 
-    private static string BindMount(string path, string target) =>
-        $"\"type=bind\",\"source={path.Replace("\"", "\"\"")}\",\"target={target}\"";
 
     private static bool IsLoopback(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
         || (IPAddress.TryParse(host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
 
     private static bool IsContainerId(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
 
-    private string ContainerName(string id) =>
-        $"energytwin-{profile.Short}-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))).ToLowerInvariant()[..24];
 
     private static async Task<DockerResult> DockerAsync(string[] arguments, CancellationToken cancellationToken,
         TimeSpan? commandTimeout = null)
@@ -315,6 +321,7 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        SimulatorCompose.ProtectOtherServices(info);
         if (OperatingSystem.IsWindows())
         {
             info.ArgumentList.Add("--context");

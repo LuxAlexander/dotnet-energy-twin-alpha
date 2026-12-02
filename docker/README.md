@@ -58,6 +58,25 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml exec rabbitmq
 docker compose --env-file docker/.env -f docker/docker-compose.yml logs --tail 60 rabbitmq
 ```
 
+## Simulatoren im Compose-Projekt
+
+Die Web-App legt PV-Anlagen, Ladesäulen und Kühlhäuser beim Start als einzelne Services im bestehenden
+Compose-Projekt `energytwin` an. Docker Desktop zeigt sie zusammen mit RabbitMQ und InfluxDB. Die Namen
+enthalten Gerätetyp und Instanzkennung (z. B. `energytwin-ladesaeule-dc-01-…`); ein kurzer Zusatz hält
+unterschiedliche Kennungen auch nach der Normalisierung auseinander. Der Batteriesimulator läuft auf dem Host.
+
+`docker-compose.yml` definiert die Infrastruktur. Pro gestartetem Simulator erzeugt die Web-App eine lokale
+Compose-Datei im zugehörigen Laufordner. Der Geräteaufruf verwendet denselben Projektnamen, ohne die
+Infrastrukturdienste oder deren `.env` zu laden. Ports, Bind-Mounts und Steuerzugang bleiben instanzbezogen;
+Anlegen, Starten und Beenden betreffen nur die ausgewählte Simulatorinstanz. Bereits laufende Altcontainer
+bleiben unverändert und werden weiter erkannt. Ein Altcontainer erscheint erst beim nächsten über die
+aktualisierte Web-App ausgelösten Stopp und Start in der Gruppe.
+
+Alle Container des Projekts lassen sich unabhängig von den geladenen Compose-Dateien mit
+`docker ps -a --filter label=com.docker.compose.project=energytwin` ansehen. Simulatoren einzeln in der
+Web-App beenden; kein projektweites `down --remove-orphans` verwenden, solange Simulatoren weiterlaufen sollen.
+Die manuellen `docker run`-Beispiele unten sind weiterhin möglich, gehören aber nicht zur Compose-Gruppe.
+
 ## PV-Simulator im Container
 
 Alexander Lux verantwortet den PV-Simulator und seine [Container-Konfiguration](PvSimulator.Dockerfile).
@@ -91,7 +110,7 @@ docker rm energytwin-pv-01
 ```
 
 Beim Start aus dem Container gelten die [PV-Startoptionen](../src/Devices/PvSimulator/README.md).
-Der eigenständige Konsolenstart steht weiter zur Verfügung. Die bestehende Compose-Datei verwaltet RabbitMQ.
+Der eigenständige Konsolenstart steht weiter zur Verfügung.
 
 ### Verwaltung durch Blazor
 

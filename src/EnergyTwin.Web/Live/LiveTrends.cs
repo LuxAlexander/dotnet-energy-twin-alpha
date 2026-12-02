@@ -3,13 +3,12 @@ using System.Text.Json;
 
 namespace EnergyTwin.Web.Live;
 
-public sealed record TrendPoint(string RunId, long SimTimeEpoch, string SimTime, int Seq, double Value);
+public sealed record TrendPoint(string RunId, long SimTimeEpoch, int Seq, double? Value);
 
 /// <summary>
 /// Begrenzter Verlaufsspeicher im Webdienst, browserunabhängig: je Topic und Messwert-Schlüssel
 /// ein Ringpuffer ohne dauerhafte Speicherung. Ein Wechsel der Laufkennung beginnt eine neue
-/// Kurve; Punkte ohne numerischen Wert werden nicht übernommen, damit ungültige Daten nicht als
-/// ununterbrochene gültige Kurve erscheinen.
+/// Kurve; fehlende oder ungültige Werte markieren eine Unterbrechung.
 /// </summary>
 public sealed class LiveTrends(int maxPoints)
 {
@@ -31,19 +30,28 @@ public sealed class LiveTrends(int maxPoints)
             var epoch = isDevice && data.TryGetProperty("simTimeEpoch", out var deviceEpoch) && deviceEpoch.ValueKind == JsonValueKind.Number
                 ? deviceEpoch.GetInt64()
                 : TryEpoch(data.TryGetProperty("simTimeUtc", out var weather) ? weather.GetString() : null);
-            if (epoch is null) return;
-            var simTime = isDevice ? data.TryGetProperty("simTime", out var deviceTime) ? deviceTime.GetString() ?? "" : ""
-                : data.TryGetProperty("simTimeUtc", out var weatherTime) ? weatherTime.GetString() ?? "" : "";
+            if (epoch is null or < -62135596800 or > 253402300799) return;
+            var bad = isDevice && data.TryGetProperty("quality", out var quality) &&
+                quality.ValueKind == JsonValueKind.String && quality.ValueEquals("bad");
             var seq = data.TryGetProperty("seq", out var seqElement) && seqElement.ValueKind == JsonValueKind.Number ? seqElement.GetInt32() : 0;
+            var sample = new Dictionary<string, double?>(StringComparer.Ordinal);
+            foreach (var entry in values.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("key", out var keyElement) ||
+                    keyElement.ValueKind != JsonValueKind.String) continue;
+                sample[keyElement.GetString()!] = !bad && entry.TryGetProperty("value", out var value) &&
+                    value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number)
+                    ? number : null;
+            }
             lock (_gate)
             {
-                foreach (var entry in values.EnumerateArray())
-                {
-                    if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("key", out var keyElement) ||
-                        keyElement.ValueKind != JsonValueKind.String ||
-                        !entry.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Number) continue;
-                    Append(topic, keyElement.GetString()!, new TrendPoint(runId, epoch.Value, simTime, seq, value.GetDouble()));
-                }
+                if (!_series.TryGetValue(topic, out var byKey))
+                    byKey = _series[topic] = new(StringComparer.Ordinal);
+                foreach (var (key, points) in byKey)
+                    Append(points, new TrendPoint(runId, epoch.Value, seq, sample.GetValueOrDefault(key)));
+                foreach (var (key, value) in sample)
+                    if (!byKey.ContainsKey(key))
+                        Append(byKey[key] = [], new TrendPoint(runId, epoch.Value, seq, value));
             }
         }
         catch (Exception)
@@ -59,23 +67,13 @@ public sealed class LiveTrends(int maxPoints)
             ? points.ToArray() : Array.Empty<TrendPoint>();
     }
 
-    public (string RunId, int Count) SeriesInfo(string topic, string key)
+    private void Append(List<TrendPoint> points, TrendPoint point)
     {
-        lock (_gate) return _series.TryGetValue(topic, out var byKey) && byKey.TryGetValue(key, out var points) && points.Count > 0
-            ? (points[^1].RunId, points.Count) : ("", 0);
-    }
-
-    private void Append(string topic, string key, TrendPoint point)
-    {
-        if (!_series.TryGetValue(topic, out var byKey))
-            byKey = _series[topic] = new Dictionary<string, List<TrendPoint>>(StringComparer.Ordinal);
-        if (!byKey.TryGetValue(key, out var points))
-            points = byKey[key] = new List<TrendPoint>();
         if (points.Count > 0 && points[^1].RunId != point.RunId) points.Clear();
         if (points.Count > 0 && points[^1].SimTimeEpoch > point.SimTimeEpoch) return;
         if (points.Count > 0 && points[^1].SimTimeEpoch == point.SimTimeEpoch)
         {
-            if (points[^1].Seq == point.Seq) return;
+            if (points[^1].Seq == point.Seq && points[^1].Value == point.Value) return;
             points[^1] = point;
         }
         else points.Add(point);

@@ -1,111 +1,182 @@
 @using System.Globalization
-@using EnergyTwin.Web.Live
-<section class="chart-section">
-<div class="section-heading"><h2>@Title</h2><span class="muted small">@BadgeInfo</span></div>
-@if (Series.Any(series => series.Points.Count >= 2))
-{
-    <div class="chart-axis">
-        @for (var i = 0; i < 4; i++)
-        {
-            var label = AxisTop + (AxisBottom - AxisTop) * i / 3;
-            <span>@($"{label:0.#}")</span>
-        }
-    </div>
-    <svg class="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img"
-         aria-label="@(VerlaufBeschreibung())">
-        <path class="chart-grid" d="M0 1 H600 M0 60 H600 M0 120 H600 M0 179 H600" />
-        @foreach (var series in Series.Where(s => s.Points.Count >= 2))
-        {
-            <polyline class="@series.Class" points="@Points(series.Points)" />
-        }
-    </svg>
-    <div class="chart-times"><span>@StartLabel</span><span>@EndLabel</span></div>
-    <p class="muted small">Virtuelle Zeit · @Description</p>
-    <details class="chart-data"><summary>Werte als Tabelle</summary>
-        <table><caption>@Title (@Unit)</caption>
-            <thead><tr><th scope="col">Virtuelle Zeit</th>@foreach (var series in Series) { <th scope="col">@series.Label</th> }</tr></thead>
-            <tbody>
-                @foreach (var row in LongestSeriesRows())
+
+<section class="trend-panel" aria-labelledby="trend-heading">
+    <header class="trend-header">
+        <div>
+            <p class="eyebrow">Virtuelle Zeit @(!string.IsNullOrEmpty(RunId) ? $"· Lauf {RunId}" : null)</p>
+            <h2 id="trend-heading">@Title</h2>
+        </div>
+        <label>Zeitfenster
+            <select @bind="_windowSeconds" @bind:after="Rebuild">
+                <option value="0">Gesamter Verlauf</option>
+                <option value="3600">Letzte Stunde</option>
+                <option value="21600">Letzte 6 Stunden</option>
+                <option value="86400">Letzte 24 Stunden</option>
+            </select>
+        </label>
+    </header>
+    @if (_hasValues)
+    {
+        var index = SelectedIndex;
+        var selected = _times[index];
+        <ul class="trend-legend" aria-label="Messreihen">
+            @foreach (var series in _series)
+            {
+                <li><span class="trend-swatch @series.Style" aria-hidden="true"></span>@series.Label</li>
+            }
+        </ul>
+        <div class="trend-plot">
+            <div class="trend-scale" aria-hidden="true">
+                @for (var tick = 0; tick <= 4; tick++)
                 {
-                    <tr><th scope="row">@row.Time</th>
-                        @foreach (var series in Series)
-                        {
-                            <td>@(TableValue(series, row.Index))</td>
-                        }
-                    </tr>
+                    <span>@LiveView.Format(_top - (_top - _bottom) * tick / 4) @Unit</span>
                 }
-            </tbody>
-        </table>
-    </details>
-}
-else
-{
-    <div class="empty-state"><h2>Noch keine Verlaufspunkte</h2><p>Der Verlauf füllt sich, sobald Nachrichten mit numerischen Messwerten empfangen werden.</p></div>
-}
+            </div>
+            <svg viewBox="0 0 640 224" preserveAspectRatio="none" role="img" aria-label="@($"{Title} in {Unit} über die virtuelle Zeit. Einzelwerte stehen unter dem Diagramm.")">
+                <path class="trend-grid" d="M0 12H640 M0 62H640 M0 112H640 M0 162H640 M0 212H640" />
+                @foreach (var series in _series)
+                {
+                    <path class="trend-line @series.Style" d="@PathFor(series)" />
+                }
+                <path class="trend-cursor" d="@FormattableString.Invariant($"M{X(selected):0.##} 12V212")" />
+                @foreach (var series in _series)
+                {
+                    @if (series.Values.GetValueOrDefault(selected) is { } value)
+                    {
+                        <circle class="trend-marker @series.Style" cx="@Number(X(selected))" cy="@Number(Y(value))" r="3" />
+                    }
+                }
+                @for (var i = 0; i < _times.Length; i++)
+                {
+                    var time = _times[i];
+                    var left = i == 0 ? 0 : (X(_times[i - 1]) + X(time)) / 2;
+                    var right = i == _times.Length - 1 ? 640 : (X(time) + X(_times[i + 1])) / 2;
+                    <rect class="trend-hit" x="@Number(left)" y="0" width="@Number(right - left)" height="224">
+                        <title>@Tooltip(time)</title>
+                    </rect>
+                }
+            </svg>
+            <div class="trend-times"><span>@TimeLabel(_times[0])</span>@if (_times.Length > 1) { <span>@TimeLabel(_times[^1])</span> }</div>
+        </div>
+        <div class="trend-inspector">
+            @if (_times.Length > 1)
+            {
+                <label>Messzeitpunkt
+                    <input type="range" min="0" max="@(_times.Length - 1)" value="@index"
+                           aria-valuetext="@Tooltip(selected)" @oninput="SelectPoint" />
+                </label>
+                @if (_selected is not null)
+                {
+                    <button type="button" @onclick="() => _selected = null">Zum neuesten Wert</button>
+                }
+            }
+            <p><strong>@TimeLabel(selected)</strong> · @ValuesAt(selected)</p>
+        </div>
+        <p class="muted small">@Description „—“ steht für einen fehlenden Messwert.</p>
+        <details>
+            <summary>Werte als Tabelle</summary>
+            <div class="trend-table" tabindex="0" role="region" aria-label="Messwerttabelle">
+                <table class="chart-data">
+                    <caption>@Title (@Unit)</caption>
+                    <thead><tr><th scope="col">Virtuelle Zeit</th>@foreach (var series in _series) { <th scope="col">@series.Label</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var time in _times)
+                        {
+                            <tr><th scope="row">@TimeLabel(time)</th>
+                                @foreach (var series in _series) { <td>@LiveView.Format(series.Values.GetValueOrDefault(time))</td> }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+    else
+    {
+        <p class="muted">Keine gültigen Verlaufspunkte im gewählten Zeitfenster. Der Verlauf erscheint, sobald das Gateway Messwerte liefert.</p>
+    }
 </section>
+
 @code {
-    private sealed record ChartSeries(string Label, string Class, IReadOnlyList<TrendPoint> Points, bool IsTarget);
+    private sealed record ChartSeries(string Label, string Style, Dictionary<long, double?> Values);
 
     [Parameter, EditorRequired] public string Title { get; set; } = "";
     [Parameter, EditorRequired] public string Unit { get; set; } = "";
     [Parameter, EditorRequired] public string Description { get; set; } = "";
     [Parameter, EditorRequired] public string RunId { get; set; } = "";
-    // Verlaufsreihen mit Messwert-Schlüssel, Beschriftung und Farbklassen; Reihen stammen aus demselben Topic.
     [Parameter, EditorRequired] public IReadOnlyList<(string Key, string Label, string Class)> SeriesKeys { get; set; } = [];
     [Parameter, EditorRequired] public Func<string, IReadOnlyList<TrendPoint>> SeriesOf { get; set; } = _ => [];
 
-    private IReadOnlyList<ChartSeries>? _series;
-
-    private IReadOnlyList<ChartSeries> Series =>
-        _series ??= SeriesKeys.Select(series => new ChartSeries(series.Label, series.Class, SeriesOf(series.Key), series.Class == "chart-target")).ToArray();
-
-    private string BadgeInfo => string.IsNullOrEmpty(RunId) ? "Live" : $"Live · Lauf {RunId}";
-    private string StartLabel => TimeLabel(FirstPoint(Series, first: true));
-    private string EndLabel => TimeLabel(FirstPoint(Series, first: false));
-
-    private double AxisTop;
-    private double AxisBottom;
-
-    private string VerlaufBeschreibung() => $"Verlauf {Title}. Zahlen in der Wertetabelle.";
+    private ChartSeries[] _series = [];
+    private long[] _times = [];
+    private string? _previousRun;
+    private long? _selected;
+    private int _windowSeconds;
+    private bool _hasValues;
+    private double _top;
+    private double _bottom;
 
     protected override void OnParametersSet()
     {
-        _series = null;
-        var all = Series.SelectMany(series => series.Points).Select(point => point.Value).ToList();
-        if (all.Count == 0) { AxisTop = 1; AxisBottom = 0; return; }
-        var average = all.Average();
-        var top = Math.Max(all.Max(), average + 1);
-        var bottom = Math.Min(all.Min(), average - 1);
-        if (top == bottom) { top += 1; bottom -= 1; }
-        AxisTop = top;
-        AxisBottom = bottom;
+        if (_previousRun != RunId) _selected = null;
+        _previousRun = RunId;
+        Rebuild();
     }
 
-    private static long FirstPoint(IReadOnlyList<ChartSeries> series, bool first) =>
-        series
-            .Where(s => s.Points.Count >= 2)
-            .Select(s => first ? s.Points[0].SimTimeEpoch : s.Points[^1].SimTimeEpoch)
-            .DefaultIfEmpty(long.MinValue)
-            .Min();
-
-    private static string TimeLabel(long epoch) => epoch == long.MinValue ? "—" :
-        DateTimeOffset.FromUnixTimeSeconds(epoch).ToString("HH:mm:ss", CultureInfo.GetCultureInfo("de-DE"));
-
-    private (string Time, int Index)[] LongestSeriesRows()
+    private void Rebuild()
     {
-        var longest = Series.Select(series => series.Points).OrderByDescending(points => points.Count).FirstOrDefault();
-        if (longest is null) return [];
-        return longest.Select((point, index) => (Short(point.SimTime, point.SimTimeEpoch), index)).ToArray();
+        var data = SeriesKeys.Select(series => (series.Label, series.Class,
+            Points: SeriesOf(series.Key).Where(point => point.RunId == RunId).ToArray())).ToArray();
+        var latest = data.SelectMany(series => series.Points).Select(point => point.SimTimeEpoch).DefaultIfEmpty().Max();
+        _series = data.Select(series => new ChartSeries(series.Label, series.Class, series.Points
+            .Where(point => _windowSeconds == 0 || point.SimTimeEpoch >= latest - _windowSeconds)
+            .ToDictionary(point => point.SimTimeEpoch, point => point.Value))).ToArray();
+        _times = _series.SelectMany(series => series.Values.Keys).Distinct().Order().ToArray();
+        var values = _series.SelectMany(series => series.Values.Values).OfType<double>().ToArray();
+        _hasValues = values.Length > 0;
+        if (!_hasValues) return;
+        var min = values.Min();
+        var max = values.Max();
+        var padding = Math.Max((max - min) * .1, .2);
+        _top = max + padding;
+        _bottom = min - padding;
+        if (_selected is { } time && Array.BinarySearch(_times, time) < 0) _selected = null;
     }
 
-    private static string Short(string simTime, long epoch) => epoch == 0
-        ? simTime
-        : DateTimeOffset.FromUnixTimeSeconds(epoch).ToString("HH:mm:ss", CultureInfo.GetCultureInfo("de-DE"));
+    private int SelectedIndex => _selected is { } time ? Array.BinarySearch(_times, time) : _times.Length - 1;
 
-    private string TableValue(ChartSeries series, int index) => series.Points.Count > index
-        ? series.Points[index].Value.ToString("0.#", CultureInfo.GetCultureInfo("de-DE")) : "—";
+    private void SelectPoint(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var index) && index >= 0 && index < _times.Length)
+            _selected = _times[index];
+    }
 
-    private string Points(IReadOnlyList<TrendPoint> points) =>
-        string.Join(" ", points.Select((point, index) => FormattableString.Invariant(
-            $"{(double)index / Math.Max(points.Count - 1, 1) * 600:0.##},{(point.Value - AxisTop) / (AxisBottom - AxisTop) * 180:0.##}")));
+    private double X(long time) => _times.Length == 1 ? 320 : 4 + 632d * (time - _times[0]) / (_times[^1] - _times[0]);
+    private double Y(double value) => 12 + 200 * (_top - value) / (_top - _bottom);
+    private static string Number(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    private static string TimeLabel(long time) => DateTimeOffset.FromUnixTimeSeconds(time)
+        .ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.GetCultureInfo("de-DE"));
+
+    private string ValuesAt(long time) => string.Join(" · ", _series.Select(series =>
+        series.Values.GetValueOrDefault(time) is { } value ? $"{series.Label}: {LiveView.Format(value)} {Unit}" : $"{series.Label}: —"));
+
+    private string Tooltip(long time) => $"{TimeLabel(time)} · {ValuesAt(time)}";
+
+    private string PathFor(ChartSeries series)
+    {
+        var path = new System.Text.StringBuilder();
+        var connected = false;
+        foreach (var time in _times)
+        {
+            if (series.Values.GetValueOrDefault(time) is not { } value)
+            {
+                connected = false;
+                continue;
+            }
+            path.Append(connected ? 'L' : 'M').Append(Number(X(time))).Append(' ').Append(Number(Y(value))).Append(' ');
+            if (!connected) path.Append("h.01 "); // Auch ein einzelner Punkt bleibt als runde Linienkappe sichtbar.
+            connected = true;
+        }
+        return path.ToString();
+    }
 }

@@ -23,10 +23,11 @@ else
     <nav class="view-tabs" aria-label="Modulansichten">
         @foreach (var view in Enum.GetValues<ModuleView>())
         {
+            if (view == ModuleView.Controls && !_isFieldDevice) continue;
             <button class="@(_view == view ? "selected" : null)" aria-pressed="@(_view == view)" @onclick="() => _view = view">@ViewLabel(view)</button>
         }
     </nav>
-    @if (_isFieldDevice && _config is { } device && _view is ModuleView.Overview or ModuleView.Settings)
+    @if (_isFieldDevice && _config is { } device && _view is ModuleView.Controls or ModuleView.Settings)
     {
         <PendingStartup @key="(typeof(PendingStartup), Id)" Device="device" ActiveSessions="_overviewSessions" />
     }
@@ -40,67 +41,48 @@ else
             case ModuleKind.ColdStore:
                 @if (_live is not null)
                 {
-                    <MetricCards Metrics="LiveView.DeviceMetrics(_module.Kind, _live)" />
-                    <p class="muted small">Live-Daten · Qualität @_live.Quality (@_live.QualityReason) @Freshness</p>
-                }
-                else
-                {
-                    <MetricCards Metrics="_module.Metrics" />
-                    <p class="muted small">Keine Live-Messwerte für diese Kennung. Beispieldaten sind entsprechend gekennzeichnet.</p>
-                }
-
-                @switch (_module.Kind)
-                {
-                    case ModuleKind.Pv:
-                        <DeviceOverviewControls @key="Id" DeviceId="@Id" Kind="_module.Kind" ActiveSessions="_overviewSessions" />
-                        break;
-                    case ModuleKind.Battery:
-                        <section class="detail-panel">
-                            <div class="section-heading"><h2>Speicherfüllstand</h2><span>@(_live is null ? "—" : SocPercent)</span></div>
-                            @if (_live is not null)
-                            {
-                                <div class="trend-progress"><progress value="@SocValue" max="100" aria-label="Ladezustand"></progress></div>
-                            }
-                            <p class="muted">Positive Leistung bedeutet Laden, negative Leistung Entladen.</p>
-                            <DeviceOverviewControls @key="Id" DeviceId="@Id" Kind="_module.Kind" ActiveSessions="_overviewSessions" />
-                        </section>
-                        break;
-                    case ModuleKind.Charger:
-                        <DeviceOverviewControls @key="Id" DeviceId="@Id" Kind="_module.Kind" ActiveSessions="_overviewSessions">
-                            <PointMetrics Context="port">
-                                @if (PortSoc(port) is { } soc && soc > 0)
-                                {
-                                    <progress value="@soc" max="100" aria-label="@($"Ladezustand Ladepunkt {port}")"></progress>
-                                    <p>@($"{soc:0} % · {PortLeistung(port):0.#} kW")</p>
-                                }
-                            </PointMetrics>
-                        </DeviceOverviewControls>
-                        break;
-                    case ModuleKind.ColdStore:
-                        <section class="detail-panel">
-                            <h2>Temperaturführung</h2>
-                            @if (_live is not null)
-                            {
-                                <p class="blue">Ist @IstTemp °C · Soll @SollTemp °C</p>
-                            }
-                            <DeviceOverviewControls @key="Id" DeviceId="@Id" Kind="_module.Kind" ActiveSessions="_overviewSessions" />
-                        </section>
-                        break;
-                }
-
-                @if (_module.Kind != ModuleKind.Charger)
-                {
-                    @if (_live is not null)
+                    @if (HasUsableMeasurements)
                     {
-                        <LiveChart Title="@LiveView.ChartTitle(_module.Kind)" Unit="@LiveView.Unit(_module.Kind)"
-                                   Description="@LiveView.ChartDescription(_module.Kind)" RunId="@ChartRunId"
-                                   SeriesKeys="LiveView.ChartSeries(_module.Kind)" SeriesOf="TrendOf" />
+                        <MetricCards Metrics="LiveView.DeviceMetrics(_module.Kind, _live)" />
                     }
                     else
                     {
-                        <PreviewChart ModuleId="@_module.Id" />
+                        <p class="muted">Der letzte Datensatz enthält keine bestätigten Messwerte.</p>
                     }
+                    <p class="muted small">MQTT-Messwerte · Qualität @_live.Quality (@_live.QualityReason) @Freshness</p>
                 }
+                else
+                {
+                    <p class="muted">Noch keine Live-Messwerte für diese Instanz.</p>
+                }
+
+                @if (_module.Kind == ModuleKind.Battery && HasUsableMeasurements && SocValue is { } charge)
+                {
+                    <div class="trend-progress"><progress value="@charge" max="100" aria-label="Speicherfüllstand"></progress></div>
+                }
+                @if (_module.Kind == ModuleKind.Charger && HasUsableMeasurements)
+                {
+                    <div class="charging-ports">
+                        @for (var port = 1; port <= 2; port++)
+                        {
+                            var soc = PortSoc(port);
+                            var state = LiveView.Find(_live, $"punkt_{port}_zustand");
+                            <section class="device-live-card">
+                                <h3>Ladepunkt @port</h3>
+                                <p>@(state is { Text: not ("" or "—") } ? state.Text : "Zustand unbekannt")</p>
+                                <p>Leistung: <strong>@LiveView.Format(PortPower(port)) kW</strong></p>
+                                @if (soc is { } level && (level > 0 || state?.Value is > 0))
+                                {
+                                    <progress value="@level" max="100" aria-label="@($"Ladezustand Ladepunkt {port}")"></progress>
+                                    <p>Ladezustand: @LiveView.Format(level) %</p>
+                                }
+                            </section>
+                        }
+                    </div>
+                }
+                <LiveChart @key="Id" Title="@LiveView.ChartTitle(_module.Kind)" Unit="@LiveView.Unit(_module.Kind)"
+                           Description="@LiveView.ChartDescription(_module.Kind)" RunId="@(_live?.RunId ?? string.Empty)"
+                           SeriesKeys="LiveView.ChartSeries(_module.Kind)" SeriesOf="TrendOf" />
                 break;
             case ModuleKind.Weather:
                 @if (_weatherLive is not null)
@@ -149,6 +131,11 @@ else
                 break;
         }
     }
+    else if (_view == ModuleView.Controls && _isFieldDevice)
+    {
+        <h2>Simulator bedienen</h2>
+        <DeviceOverviewControls @key="Id" DeviceId="@Id" Kind="_module.Kind" ActiveSessions="_overviewSessions" />
+    }
     else if (_view == ModuleView.Settings)
     {
         @if (InstanceStore.Find(Id) is { Kind: ModuleKind.Pv } pv)
@@ -179,7 +166,7 @@ else
                 <span>@(_config.Kind is ModuleKind.Broker ? "Verwaltung: Docker" : $"Prozess: {RunStateText}")</span>
                 @if (_config.Kind is ModuleKind.Broker)
                 {
-                    <span class="muted small">Broker wird über Docker verwaltet.</span>
+                    <button @onclick="StartInstance" disabled="@(_snapshot.Connected || _busy)">RabbitMQ starten</button>
                 }
                 else
                 {
@@ -191,9 +178,9 @@ else
                     <button @onclick="DeleteInstance" disabled="@(_busy)">Löschen</button>
                 }
             </div>
-            @if (_config.Kind is not ModuleKind.Broker)
+            @if (_config.Kind is not ModuleKind.Broker || _busy || _result is not null)
             {
-                <p class="muted small">@(_result ?? (_busy ? "Aktion läuft…" : "Start und Stopp betreffen unsere Simulatoren: auch nach einem Webdienst-Neustart werden sie an Port und Kommandozeile erkannt und beendet; Programm fremder Anbieter wird geschützt. Bearbeitung der Konfiguration folgt."))</p>
+                <p class="muted small" role="status">@(_busy ? "Aktion läuft…" : _result ?? "Start und Stopp betreffen unsere Simulatoren. Fremdprogramme werden nicht beendet.")</p>
             }
         }
     }
@@ -358,9 +345,6 @@ else
 
     private string ChartTopic => $"energytwin/devices/{_module?.Id}/measurements";
     private IReadOnlyList<TrendPoint> TrendOf(string key) => Trends.Series(ChartTopic, key);
-    private string ChartRunId => LiveView.ChartSeries(_module?.Kind ?? ModuleKind.Pv)
-        .Select(series => Trends.SeriesInfo(ChartTopic, series.Key))
-        .FirstOrDefault(info => info.Count > 0).RunId is { Length: > 0 } runId ? runId : string.Empty;
 
     private string StatusText => _module?.Kind switch
     {
@@ -390,7 +374,10 @@ else
         ModuleKind.Weather => _weatherLive?.RunId is { Length: > 0 } run ? $"Lauf {run}" : "unbekannt",
         _ => "unbekannt"
     };
-    private string Freshness => _live?.State == "offline" ? "· Gerät offline" : _live is null ? "" :
+    private string Freshness => _live is null ? "" :
+        !_snapshot.Connected || _live.Generation != _snapshot.Generation ? "· letzter Stand, Verbindung nicht bestätigt" :
+        _live.State == "offline" ? "· Gerät offline" :
+        _live.State == "decodeError" ? "· Gateway kann Register nicht lesen" :
         (DateTimeOffset.UtcNow - _live.ReceivedAt).TotalSeconds > 15 ? "· veraltet, letzte um " + LiveView.FormatTime(_live.ReceivedAt) : "";
 
     private string FreshnessText(WeatherLive weather) =>
@@ -401,19 +388,17 @@ else
         $"{LiveView.Format(LiveView.Measurement(weather.Values, "irradiation_w_m2"))} W/m² · " +
         $"{LiveView.Format(LiveView.Measurement(weather.Values, "wind_speed_m_s"))} m/s";
 
-    private double? SocValue => _live is null ? null : LiveView.Measurement(_live.Values, "ladezustand_soc");
-    private string SocPercent => $"{LiveView.Format(SocValue)} %";
-    private string IstTemp => LiveView.Format(_live is null ? null : LiveView.Measurement(_live.Values, "raumtemperatur"));
-    private string SollTemp => LiveView.Format(_live is null ? null : LiveView.Measurement(_live.Values, "solltemperatur"));
+    private bool HasUsableMeasurements => _live is { Quality: not "bad" };
+    private double? SocValue => LiveView.Find(_live, "ladezustand_soc")?.Value;
 
     private double? PortSoc(int port) => _live is null ? null : LiveView.Measurement(_live.Values, $"punkt_{port}_soc");
-    private double? PortLeistung(int port) => _live is null ? null : LiveView.Measurement(_live.Values, $"punkt_{port}_leistung");
+    private double? PortPower(int port) => _live is null ? null : LiveView.Measurement(_live.Values, $"punkt_{port}_leistung");
 
     private string MessageSummary => _module?.Kind switch
     {
         ModuleKind.Pv or ModuleKind.Battery or ModuleKind.Charger or ModuleKind.ColdStore => _live is not null
-            ? "Lesender Empfang aktiv. Fachliche Aktionen bleiben deaktiviert, bis der Befehlsvertrag steht."
-            : "Keine Messwerte empfangen; alle Kennzahlen sind Beispieldaten oder Platzhalter.",
+            ? "Messwerte kommen vom Gateway. Simulatoraktionen stehen unter Bedienung und Einstellungen."
+            : "Für diese Instanz wurden noch keine Messwerte empfangen.",
         ModuleKind.Gateway => _gatewayStatus is null
             ? "Ansichtsvorschau geladen. Keine Gateway-Nachricht empfangen."
             : "Gateway-Statusnachricht empfangen. Fachliche Aktionen folgen.",
@@ -425,6 +410,7 @@ else
     private string ViewLabel(ModuleView view) => view switch
     {
         ModuleView.Overview => "Übersicht",
+        ModuleView.Controls => "Bedienung",
         ModuleView.Settings => "Einstellungen",
         ModuleView.Diagnostics => _isFieldDevice ? "Register" : "Diagnose",
         _ => "Meldungen"
@@ -438,5 +424,5 @@ else
         _timerCts?.Dispose();
     }
 
-    private enum ModuleView { Overview, Settings, Diagnostics, Messages }
+    private enum ModuleView { Overview, Controls, Settings, Diagnostics, Messages }
 }

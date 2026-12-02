@@ -46,9 +46,9 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 ## LB03 starten
 
 Zusätzliche lokale Weboberfläche: [EnergyTwin.Web](src/EnergyTwin.Web/README.md).
-Die Anlagenübersicht zeigt Geräte und Infrastruktur mit Status, Kurzinfo und individuellen Startaktionen.
-Die Fehlerdiagnose verweist auf betroffene Instanzen. Auf der Geräteseite sind gespeicherte Startwerte
-sichtbar, die noch auf einen Neustart warten. Die Anlagenleiste steuert einen per MQTT bestätigten Master.
+Die Anlagenübersicht zeigt für die Vorführung eine kompakte Anlagenbilanz, den Status der vier Gerätetypen und erkannte Störungen.
+Live-Messwerte, Zeitdiagramme, Bedienung und Startwerte stehen auf den einzelnen Simulatorseiten.
+Die Fehlerdiagnose verweist auf betroffene Instanzen. Die Anlagenleiste steuert einen per MQTT bestätigten Master.
 
 Einrichtung und vollständige Startfolge: [`docker/README.md`](docker/README.md).
 Nach einmaliger Einrichtung von `docker/.env`, aus dem Repository-Root:

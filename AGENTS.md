@@ -16,8 +16,8 @@ Die zentrale [README](README.md) enthält Architektur, Startreihenfolge und Zust
 | Modbus | Registerpläne, Geräte-Server und Diagnose-Client umgesetzt | [Verträge](src/Modbus.Contracts/README.md), [Diagnose](src/ModbusDiagnosticClient/README.md) |
 | MQTT | Gateway und RabbitMQ-Broker eingerichtet | [Gateway](src/ModbusRabbitGateway/README.md), [Broker](docker/README.md) |
 | Viewer | MQTT Explorer eingerichtet und mit Geräte- und Wetterdaten geprüft | [Anleitung](docs/viewer/README.md) |
-| Weboberfläche | Blazor mit Anlagenübersicht, Fehlerdiagnose, Master-Steuerung und Bearbeitung aller vier Feldgeräte | [Weboberfläche](src/EnergyTwin.Web/README.md), [Gerätebearbeitung](docs/Umsetzung-Geraetebearbeitung.md) |
-| Containerbetrieb | PV, Kühlhaus und Ladesäule als Linux-Container; Web-App baut die Images und verwaltet Start/Stopp. Kühlhaus- und Ladesäulen-Lauf noch nicht nachgewiesen | [Docker](docker/README.md#pv-simulator-im-container-lb04), [Kühlhaus-Container](docker/README.md#kuehlhaus-simulator-im-container-lb04), [Ladesäulen-Container](docker/README.md#ladesaeulen-simulator-im-container-lb04) |
+| Weboberfläche | Blazor-Leitstand mit kompakter Anlagenbilanz, Live-Diagrammen je Simulatorinstanz, Fehlerdiagnose und Master-Steuerung | [Weboberfläche](src/EnergyTwin.Web/README.md), [Gerätebearbeitung](docs/Umsetzung-Geraetebearbeitung.md) |
+| Containerbetrieb | PV, Kühlhaus und Ladesäule im Compose-Projekt `energytwin`; Start, Steuerzugang und Stopp isoliert geprüft. Gesamtlauf mit Master und Gateway noch offen | [Docker](docker/README.md#simulatoren-im-compose-projekt) |
 
 ## Arbeitsregeln für Agenten
 

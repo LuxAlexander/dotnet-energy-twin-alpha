@@ -1,5 +1,4 @@
 @page "/mqtt-nachrichten"
-@inject InstanceStore Instances
 @implements IAsyncDisposable
 @inject LiveStore Store
 
@@ -23,7 +22,7 @@
             <div class="catalog-filters"><label for="live-search">Topic oder Instanz suchen<input id="live-search" type="search" @bind="_search" @bind:event="oninput" /></label></div>
             @if (_messages.Length == 0)
             {
-                <div class="empty-state"><h2>Keine weiteren MQTT-Nachrichten</h2><p>Messwerte bekannter Feldgeräte stehen in der Anlagenübersicht.</p></div>
+                <div class="empty-state"><h2>Keine MQTT-Nachrichten empfangen</h2><p>Die letzten Nachrichten erscheinen hier, sobald der Broker Daten liefert.</p></div>
             }
             @foreach (var message in _messages.Where(m => m.Topic.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)))
             {
@@ -49,9 +48,7 @@
     private void Refresh()
     {
         _snapshot = Store.Snapshot();
-        var onDashboard = Instances.Instances.Where(instance => DeviceSessions.Supports(instance.Kind))
-            .Select(instance => LiveStore.DeviceMeasurementsTopic(instance.Id)).ToHashSet(StringComparer.Ordinal);
-        _messages = _snapshot.Messages.Where(message => !onDashboard.Contains(message.Topic)).ToArray();
+        _messages = _snapshot.Messages;
     }
 
     protected override void OnInitialized() => Refresh();

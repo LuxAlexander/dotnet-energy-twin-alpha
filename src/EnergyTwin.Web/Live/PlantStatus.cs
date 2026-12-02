@@ -1,3 +1,4 @@
+using System.Globalization;
 using EnergyTwin.Web.Management;
 using EnergyTwin.Web.Presentation;
 
@@ -5,8 +6,9 @@ namespace EnergyTwin.Web.Live;
 
 public sealed record PlantIssue(string Key, string Title, string Detail, string? Target, string? StartFailureId = null);
 public sealed record PlantInstance(InstanceConfig Config, InstanceRunState ProcessState, string Status, bool Running,
-    Metric? Metric, PlantIssue[] Issues);
-public sealed record PlantSnapshot(PlantInstance[] Instances, PlantIssue[] Issues, LiveSnapshot Mqtt);
+    PlantIssue[] Issues);
+public sealed record PlantSnapshot(PlantInstance[] Instances, PlantIssue[] Issues, bool MqttConnected,
+    bool MasterAvailable, string GatewayState, PlantBalance Balance);
 
 /// <summary>Gemeinsame Befunde für Anlagenübersicht und Fehlerdiagnose.</summary>
 public sealed class PlantStatus(InstanceStore instances, ProcessManager processes, DeviceSessions sessions,
@@ -18,20 +20,24 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
         var now = DateTimeOffset.UtcNow;
         var masterStatus = master.Snapshot();
         var gatewayId = configuration["Mqtt:GatewayId"] ?? "GW-01";
-        var metrics = new OverviewMetrics(mqtt, masterStatus, gatewayId);
+        var currentRun = masterStatus.Available ? masterStatus.Status?.Current.RunId.ToString(CultureInfo.InvariantCulture) : null;
         var topics = mqtt.Connected
             ? mqtt.Messages.Where(message => message.Generation == mqtt.Generation).ToDictionary(message => message.Topic)
             : new Dictionary<string, LiveMessage>();
 
         var gateway = Fresh($"energytwin/gateway/{gatewayId}/status", 45);
-        var gatewayOnline = gateway is not null && LiveStore.Text(gateway.Data, "state") == "online";
+        var gatewayState = gateway is null ? "" : LiveStore.Text(gateway.Data, "state");
+        var gatewayOnline = gatewayState == "online";
         var result = new List<PlantInstance>();
         var issues = new List<PlantIssue>();
+        var samples = new List<(ModuleKind Kind, double? Power)>();
         foreach (var instance in instances.Instances)
         {
             var state = processes.State(instance);
             var active = DeviceSessions.Supports(instance.Kind) ? sessions.For(instance.Id) : [];
-            var running = active.Length > 0 || state == InstanceRunState.ManagedRunning
+            var containerRunning = instance.Kind == ModuleKind.Pv ? processes.HasPvContainer(instance.Id)
+                : processes.HasEquipmentContainer(instance.Kind, instance.Id);
+            var running = active.Length > 0 || containerRunning || state == InstanceRunState.ManagedRunning
                 || instance.Kind == ModuleKind.Broker && mqtt.Connected
                 || instance.Kind == ModuleKind.Gateway && gatewayOnline
                 || instance.Kind == ModuleKind.Master && masterStatus.Available;
@@ -42,10 +48,11 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
 
             if (processes.StartFailure(instance.Id) is { } failed && !(running && failed.Detail == "Läuft bereits."))
                 faults.Add(new($"{instance.Id}:start", "Start oder Neustart fehlgeschlagen", failed.Detail, target, instance.Id));
-            if (active.Length > 1 || active.Any(session => session.Startup.Kind != instance.Kind))
+            var duplicate = active.Length > 1 || active.Any(session => session.Startup.Kind != instance.Kind);
+            if (duplicate)
                 Fault("duplicate", "Geräte-ID mehrfach belegt", "Die gleichzeitigen Prozesse sperren die Bedienung.");
-            else if (instance.Kind == ModuleKind.Pv && active.Length == 0 && processes.HasPvContainer(instance.Id))
-                Fault("control", "PV-Steuerzugang antwortet nicht", "Der Container läuft. Prüfe seinen Zustand und die Docker-Logs.");
+            else if (active.Length == 0 && containerRunning)
+                Fault("control", "Steuerzugang antwortet nicht", "Der Container läuft. Prüfe seinen Zustand und die Docker-Logs.");
             else if (active.Length == 0 && DeviceSessions.Supports(instance.Kind) && state == InstanceRunState.ManagedRunning)
                 Fault("control", "Steuerzugang antwortet nicht", "Der verwaltete Prozess läuft, meldet aber keinen bestätigten Steuerzustand.");
 
@@ -74,6 +81,14 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
                 var status = Fresh($"{topic}/status", 45);
                 var message = Fresh($"{topic}/measurements", 15);
                 var deviceState = status is null ? "" : LiveStore.Text(status.Data, "state");
+                var live = message is null ? null : LiveView.Device(message, status);
+                if (running || state == InstanceRunState.ExternallyReachable)
+                {
+                    var power = !duplicate && currentRun is not null && deviceState is not ("offline" or "decodeError")
+                        && live is { Quality: "good" } && live.RunId == currentRun
+                        ? LiveView.Find(live, "wirkleistung")?.Value : null;
+                    samples.Add((instance.Kind, power));
+                }
                 if (deviceState == "decodeError" || deviceState == "offline" && running)
                 {
                     var detail = LiveStore.Text(status!.Data, "error");
@@ -81,8 +96,8 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
                         detail == "—" ? "Prüfe Port, Unit-ID und Gerätezuordnung." : detail);
                 }
                 if (active.Length == 0 && message is not null && deviceState is not ("offline" or "decodeError")
-                    && LiveStore.Text(message.Data, "quality") == "good"
-                    && LiveView.Find(LiveView.Device(message, status), "betriebszustand")?.Value == 3)
+                    && live is { Quality: "good" }
+                    && LiveView.Find(live, "betriebszustand")?.Value == 3)
                     Fault("reported-fault", "Gerät meldet Störung", "Der aktuelle Modbus-Datensatz meldet den Fehlerzustand.");
                 if (running && message is not null && masterStatus.Status?.Current.Mode != SimCore.Contracts.SimMode.Paused
                     && LiveStore.Text(message.Data, "quality") == "stale")
@@ -99,10 +114,10 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
             var label = faults.Count > 0 ? "Prüfen"
                 : instance.Kind == ModuleKind.Master && masterStatus.Available && masterStatus.Status?.Current.Mode == SimCore.Contracts.SimMode.Paused ? "Pausiert"
                 : running ? "Läuft" : state == InstanceRunState.ExternallyReachable ? "Port erreichbar" : "Gestoppt";
-            result.Add(new(instance, state, label, running, metrics.For(instance), faults.ToArray()));
+            result.Add(new(instance, state, label, running, faults.ToArray()));
             issues.AddRange(faults);
         }
-        return new(result.ToArray(), issues.ToArray(), mqtt);
+        return new(result.ToArray(), issues.ToArray(), mqtt.Connected, masterStatus.Available, gatewayState, PlantBalance.From(samples));
 
         LiveMessage? Fresh(string topic, int seconds) =>
             topics.TryGetValue(topic, out var message) && now - message.ReceivedAt <= TimeSpan.FromSeconds(seconds) ? message : null;
