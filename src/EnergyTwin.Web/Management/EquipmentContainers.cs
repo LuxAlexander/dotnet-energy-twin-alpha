@@ -119,6 +119,9 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
         return null;
     }
 
+    private int _imageBuilds;
+    public bool IsBuildingImage => Volatile.Read(ref _imageBuilds) > 0;
+
     public async Task<string?> EnsureImageAsync(CancellationToken cancellationToken = default)
     {
         var result = await DockerAsync(["image", "inspect", "--format", "{{.Id}}", profile.Image], cancellationToken);
@@ -135,6 +138,16 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
             return $"Das {Name}-Image fehlt und kann ohne Dockerfile und {Name}-Quellcode nicht automatisch erstellt werden. Bitte das vollständige Repository verwenden.";
 
         logger.LogInformation("{Device}-Image {Image} fehlt und wird automatisch erstellt. Der erste Build kann mehrere Minuten dauern.", Name, profile.Image);
+        Interlocked.Increment(ref _imageBuilds);
+        try
+        {
+            return await BuildImageAsync(dockerfile, root, cancellationToken);
+        }
+        finally { Interlocked.Decrement(ref _imageBuilds); }
+    }
+
+    private async Task<string?> BuildImageAsync(string dockerfile, string root, CancellationToken cancellationToken)
+    {
         var build = await DockerAsync(["build", "--file", dockerfile, "--tag", profile.Image, root], cancellationToken,
             TimeSpan.FromMinutes(10));
         if (!build.Success)

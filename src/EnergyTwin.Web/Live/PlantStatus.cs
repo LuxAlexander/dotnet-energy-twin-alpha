@@ -8,24 +8,37 @@ public sealed record PlantIssue(string Key, string Title, string Detail, string?
 public sealed record PlantInstance(InstanceConfig Config, InstanceRunState ProcessState, string Status, bool Running,
     PlantIssue[] Issues);
 public sealed record PlantSnapshot(PlantInstance[] Instances, PlantIssue[] Issues, bool MqttConnected,
-    bool MasterAvailable, string GatewayState, PlantBalance Balance);
+    bool MasterAvailable, string GatewayState, PlantBalance Balance, GridClock? Clock);
 
 /// <summary>Gemeinsame Befunde für Anlagenübersicht und Fehlerdiagnose.</summary>
 public sealed class PlantStatus(InstanceStore instances, ProcessManager processes, DeviceSessions sessions,
     LiveStore store, MasterControlClient master, IConfiguration configuration)
 {
+    public (bool Connected, string Gateway) ReadCommunications()
+    {
+        var mqtt = store.Snapshot();
+        var gateway = GatewayMessage(mqtt, DateTimeOffset.UtcNow);
+        return (mqtt.Connected, gateway is null ? "" : LiveStore.Text(gateway.Data, "state"));
+    }
+
+    private LiveMessage? GatewayMessage(LiveSnapshot mqtt, DateTimeOffset now)
+    {
+        var gatewayId = configuration["Mqtt:GatewayId"] ?? "GW-01";
+        return mqtt.Connected ? mqtt.Messages.FirstOrDefault(message => message.Generation == mqtt.Generation
+            && message.Topic == $"energytwin/gateway/{gatewayId}/status" && now - message.ReceivedAt <= TimeSpan.FromSeconds(45)) : null;
+    }
+
     public PlantSnapshot Read()
     {
         var mqtt = store.Snapshot();
         var now = DateTimeOffset.UtcNow;
         var masterStatus = master.Snapshot();
-        var gatewayId = configuration["Mqtt:GatewayId"] ?? "GW-01";
         var currentRun = masterStatus.Available ? masterStatus.Status?.Current.RunId.ToString(CultureInfo.InvariantCulture) : null;
         var topics = mqtt.Connected
             ? mqtt.Messages.Where(message => message.Generation == mqtt.Generation).ToDictionary(message => message.Topic)
             : new Dictionary<string, LiveMessage>();
 
-        var gateway = Fresh($"energytwin/gateway/{gatewayId}/status", 45);
+        var gateway = GatewayMessage(mqtt, now);
         var gatewayState = gateway is null ? "" : LiveStore.Text(gateway.Data, "state");
         var gatewayOnline = gatewayState == "online";
         var result = new List<PlantInstance>();
@@ -117,7 +130,9 @@ public sealed class PlantStatus(InstanceStore instances, ProcessManager processe
             result.Add(new(instance, state, label, running, faults.ToArray()));
             issues.AddRange(faults);
         }
-        return new(result.ToArray(), issues.ToArray(), mqtt.Connected, masterStatus.Available, gatewayState, PlantBalance.From(samples));
+        var clock = masterStatus.Available && masterStatus.Status is { } time
+            ? new GridClock(time.Current.MasterSession, currentRun!, time.SimTime) : null;
+        return new(result.ToArray(), issues.ToArray(), mqtt.Connected, masterStatus.Available, gatewayState, PlantBalance.From(samples), clock);
 
         LiveMessage? Fresh(string topic, int seconds) =>
             topics.TryGetValue(topic, out var message) && now - message.ReceivedAt <= TimeSpan.FromSeconds(seconds) ? message : null;

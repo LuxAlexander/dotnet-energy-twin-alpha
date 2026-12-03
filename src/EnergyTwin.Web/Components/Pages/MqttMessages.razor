@@ -1,55 +1,118 @@
 @page "/mqtt-nachrichten"
 @implements IAsyncDisposable
 @inject LiveStore Store
+@inject InstanceStore Instances
+@inject ProcessManager Processes
 
 <PageTitle>MQTT-Nachrichten · EnergyTwin</PageTitle>
-<div class="page-heading"><h1>MQTT-Nachrichten</h1></div>
+<div class="page-heading"><h1 class="mqtt-heading"><span class="mqtt-light @ConnectionTone" tabindex="0" role="img" aria-label="@ConnectionLabel" data-label="@ConnectionLabel" title="@ConnectionLabel"></span>MQTT-Nachrichten</h1></div>
+<div class="service-cards" aria-label="Infrastruktur">
+    <section id="kommunikation" class="service-card" aria-labelledby="communication-heading">
+        <p class="eyebrow">Kommunikation</p>
+        <h2 id="communication-heading">RabbitMQ</h2>
+        <p class="muted">@ConnectionLabel</p>
+        <button @onclick="() => Layout.StartInfrastructureAsync(true)" disabled="@(!Layout.CanStartInfrastructure)">RabbitMQ starten</button>
+        @if (Processes.StartFailure("broker") is { } brokerFailure) { <p class="red">@brokerFailure.Detail</p> }
+    </section>
+    <section id="datenbank" class="service-card" aria-labelledby="database-heading">
+        <p class="eyebrow">Datenbank</p>
+        <h2 id="database-heading">InfluxDB</h2>
+        <p class="muted">@(Processes.InfluxReachable ? "Port 8086 erreichbar" : "Nicht erreichbar")</p>
+        <button @onclick="() => Layout.StartInfrastructureAsync(false)" disabled="@(!Layout.CanStartInfrastructure)">InfluxDB starten</button>
+        @if (Processes.StartFailure("influxdb") is { } influxFailure) { <p class="red">@influxFailure.Detail</p> }
+    </section>
+</div>
 <section class="diagnostics" aria-labelledby="mqtt-heading">
-    <div class="section-heading">
-        <div>
-            <h2 id="mqtt-heading">MQTT-Diagnose</h2>
-            <p class="@(_snapshot.Connected ? "green" : "muted")">@_snapshot.Connection</p>
-        </div>
-        <button aria-expanded="@(_showDiagnostics ? "true" : "false")" aria-controls="mqtt-details"
-                @onclick="() => _showDiagnostics = !_showDiagnostics">
-            @(_showDiagnostics ? "Nachrichten ausblenden" : $"Nachrichten anzeigen ({_messages.Length})")
-        </button>
-    </div>
-    <div id="mqtt-details" hidden="@(!_showDiagnostics)">
-        @if (_showDiagnostics)
-        {
-            <p class="muted small diagnostics-count">@_snapshot.Rejected verworfene Nachrichten</p>
-            <div class="catalog-filters"><label for="live-search">Topic oder Instanz suchen<input id="live-search" type="search" @bind="_search" @bind:event="oninput" /></label></div>
-            @if (_messages.Length == 0)
+    <h2 id="mqtt-heading">Quellen</h2>
+    <div class="catalog-filters"><label for="live-search">Quelle, Instanz oder Topic suchen<input id="live-search" type="search" @bind="_search" @bind:event="oninput" /></label></div>
+    @{ var sources = Sources().ToArray(); }
+    @if (sources.Length == 0)
+    {
+        <p class="empty-state">Noch keine MQTT-Nachrichten empfangen.</p>
+    }
+    else if (!sources.Any(MatchesSearch))
+    {
+        <p class="empty-state">Keine Quellen passen zum Suchbegriff.</p>
+    }
+    @foreach (var category in sources.Where(MatchesSearch).GroupBy(source => source.Category).OrderBy(group => group.Key))
+    {
+        <details class="detail-panel mqtt-group" @key="category.Key" open="@Searching">
+            <summary>@category.Key</summary>
+            @if (category.Key == "Geräte")
             {
-                <div class="empty-state"><h2>Keine MQTT-Nachrichten empfangen</h2><p>Die letzten Nachrichten erscheinen hier, sobald der Broker Daten liefert.</p></div>
+                @foreach (var group in category.GroupBy(source => source.Group).OrderBy(group => group.Key))
+                {
+                    <details class="detail-panel mqtt-group" @key="group.Key" open="@Searching">
+                        <summary>@group.Key</summary>
+                        @foreach (var source in group.OrderBy(source => source.Name)) { @SourceCard(source) }
+                    </details>
+                }
             }
-            @foreach (var message in _messages.Where(m => m.Topic.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)))
+            else
             {
-                <MqttMessageDetails @key="message.Topic" Message="message" Snapshot="_snapshot" />
+                @foreach (var source in category.OrderBy(source => source.Name)) { @SourceCard(source) }
             }
-            @if (_messages.Length > 0 && !_messages.Any(m => m.Topic.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)))
-            {
-                <p class="empty-state">Keine Topics passen zum Suchbegriff.</p>
-            }
-        }
-    </div>
+        </details>
+    }
+    <details class="messages"><summary>Empfangsdiagnose</summary><p>@_snapshot.Rejected verworfene Nachrichten</p></details>
 </section>
 
 @code {
+    private RenderFragment SourceCard(MessageSource source) => @<details class="detail-panel mqtt-group" @key="source.Key" open="@Searching">
+        <summary>@source.Name</summary>
+        <MqttMessageDetails Message="source.Messages[0]" Snapshot="_snapshot" RelatedMessages="source.Messages.Skip(1).ToArray()" />
+    </details>;
+}
+
+@code {
+    [CascadingParameter] private MainLayout Layout { get; set; } = null!;
     private readonly CancellationTokenSource _stop = new();
     private Task? _refreshTask;
     private string _search = string.Empty;
-    private bool _showDiagnostics = true;
     private LiveSnapshot _snapshot = null!;
-
-    private LiveMessage[] _messages = [];
-
-    private void Refresh()
+    private bool Searching => !string.IsNullOrWhiteSpace(_search);
+    private string ConnectionTone => _snapshot.Connected ? "online" : Processes.BrokerStarting ? "starting"
+        : Processes.StartFailure("broker") is not null || Processes.BrokerReachable ? "failed" : "offline";
+    private string ConnectionLabel => ConnectionTone switch
     {
-        _snapshot = Store.Snapshot();
-        _messages = _snapshot.Messages;
+        "online" => "MQTT verbunden",
+        "starting" => "RabbitMQ wird gestartet",
+        "failed" => "MQTT nicht verbunden – Broker und Zugangsdaten prüfen",
+        _ => "RabbitMQ läuft nicht"
+    };
+
+    private record MessageSource(string Key, string Category, string Group, string Name, LiveMessage[] Messages);
+
+    private IEnumerable<MessageSource> Sources()
+    {
+        foreach (var group in _snapshot.Messages.GroupBy(message => message.Topic[..message.Topic.LastIndexOf('/')]))
+        {
+            var parts = group.Key.Split('/');
+            var id = parts.Length > 2 ? parts[2] : "";
+            var instance = parts[1] == "devices" ? Instances.Instances.FirstOrDefault(item => item.Id == id) : null;
+            var (category, deviceGroup, name) = parts[1] switch
+            {
+                "devices" => ("Geräte", instance?.Group ?? "Weitere Geräte", instance?.Name ?? id),
+                "gateway" => ("Gateway", "", id.Length == 0 ? "Gateway" : id),
+                "weather" => ("Wetter", "", id switch
+                {
+                    "" => "Wetterdienst", "neumayer" => "Neumayer III", _ => char.ToUpperInvariant(id[0]) + id[1..]
+                }),
+                _ => ("Weitere Quellen", "", id.Length == 0 ? parts[1] : id)
+            };
+            yield return new(group.Key, category, deviceGroup, name,
+                group.OrderByDescending(message => message.Topic.EndsWith("/measurements", StringComparison.Ordinal)).ToArray());
+        }
     }
+
+    private bool MatchesSearch(MessageSource source)
+    {
+        var term = _search.Trim();
+        return new[] { source.Category, source.Group, source.Name }.Concat(source.Messages.Select(message => message.Topic))
+            .Any(text => text.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void Refresh() => _snapshot = Store.Snapshot();
 
     protected override void OnInitialized() => Refresh();
     protected override Task OnAfterRenderAsync(bool firstRender)

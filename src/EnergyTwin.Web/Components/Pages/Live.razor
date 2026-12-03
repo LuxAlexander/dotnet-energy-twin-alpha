@@ -6,11 +6,7 @@
 
 <header class="plant-heading">
     <div><p class="eyebrow">Leitstand</p><h1>Anlagenübersicht</h1></div>
-    <ul class="infrastructure" aria-label="Infrastrukturstatus">
-        <li><a href="/module/master" class="@(_snapshot.MasterAvailable ? "is-connected" : null)">Master <span>@(_snapshot.MasterAvailable ? "bestätigt" : "nicht bestätigt")</span></a></li>
-        <li><a href="/mqtt-nachrichten" class="@(_snapshot.MqttConnected ? "is-connected" : null)">MQTT <span>@(_snapshot.MqttConnected ? "verbunden" : "getrennt")</span></a></li>
-        <li><a href="/module/gateway" class="@(_snapshot.GatewayState == "online" ? "is-connected" : null)">Gateway <span>@GatewayStatus</span></a></li>
-    </ul>
+
 </header>
 
 <section class="balance-panel" aria-labelledby="balance-heading">
@@ -18,14 +14,9 @@
         <div><p class="eyebrow">Momentanleistung</p><h2 id="balance-heading">Anlagenbilanz</h2></div>
         <span class="balance-coverage">@BalanceStatus</span>
     </header>
-    <dl class="balance-values">
-        <div class="balance-net"><dt>@GridLabel</dt><dd>@PowerText(_snapshot.Balance.GridImport, magnitude: true)</dd></div>
-        <div class="balance-solar"><dt>@(_snapshot.Balance.Generation.Kilowatts is < 0 ? "PV-Eigenbedarf" : "PV-Erzeugung")</dt>
-            <dd>@GroupText(_snapshot.Balance.Generation, magnitude: true)</dd></div>
-        <div class="balance-load"><dt>Verbrauch <small>Ladesäulen und Kühlhäuser</small></dt><dd>@GroupText(_snapshot.Balance.Consumption)</dd></div>
-        <div class="balance-battery"><dt>@BatteryLabel</dt><dd>@GroupText(_snapshot.Balance.Battery, magnitude: true)</dd></div>
-    </dl>
-    <p class="balance-note">Berechnet für den aktuellen Simulationslauf, nicht am Netzanschluss gemessen.</p>
+
+    <PowerFlow Balance="_snapshot.Balance" />
+    <GridPowerChart />
 </section>
 
 <section class="attention-panel" aria-labelledby="attention-heading">
@@ -68,7 +59,7 @@
             : running == devices.Length ? "In Betrieb" : running > 0 ? "Teilweise in Betrieb"
             : unconfirmed ? "Nicht bestätigt" : "Gestoppt";
 
-        <article class="plant-card" data-kind="@kind" @key="kind">
+        <article id="@($"simulator-{kind}")" class="plant-card" data-kind="@kind" @key="kind" tabindex="-1">
             <div class="plant-card-top">
                 <svg class="device-symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="@symbol" /></svg>
@@ -125,9 +116,7 @@
 
     private static string ModuleLink(PlantInstance device) => "/module/" + Uri.EscapeDataString(device.Config.Id);
     private static string IssueLink(PlantIssue issue) => "/fehlerdiagnose#fehler-" + Uri.EscapeDataString(issue.Key);
-    private string GatewayStatus => _snapshot.GatewayState switch { "online" => "online", "offline" => "offline", _ => "nicht bestätigt" };
-    private string GridLabel => _snapshot.Balance.GridImport switch { > 0 => "Netzbezug", < 0 => "Überschuss", _ => "Netzbilanz" };
-    private string BatteryLabel => _snapshot.Balance.Battery.Kilowatts switch { > 0 => "Batterie lädt", < 0 => "Batterie entlädt", _ => "Batterieleistung" };
+
     private string BalanceStatus => _snapshot.Balance switch
     {
         { Expected: 0 } => "Keine aktiven Feldgeräte erkannt",
@@ -136,11 +125,6 @@
         var balance => $"Unvollständig · {balance.Received} von {balance.Expected} Instanzen erfasst"
     };
 
-    private static string GroupText(PowerGroup group, bool magnitude = false) =>
-        group.Expected == 0 ? "Nicht aktiv" : PowerText(group.Kilowatts, magnitude);
-
-    private static string PowerText(double? kilowatts, bool magnitude = false) => kilowatts is { } value
-        ? $"{LiveView.Format(magnitude ? Math.Abs(value) : value)} kW" : "—";
 
     protected override void OnInitialized() => _snapshot = Plant.Read();
 

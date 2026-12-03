@@ -3,11 +3,7 @@
     var data = Message.Data;
     var validity = Validity(Message);
 }
-<details class="detail-panel live-topic" open="@InitiallyOpen">
-    <summary>
-        <strong>@Message.Topic</strong>
-        <span class="muted small">Empfang: @Message.ReceivedAt.ToString("HH:mm:ss 'UTC'")</span>
-    </summary>
+<article class="detail-panel live-topic">
     <p class="@(validity == "Empfang aktuell bestätigt" ? "green" : "orange")">@validity</p>
     @if (data.TryGetProperty("measurements", out var measurements))
     {
@@ -29,14 +25,21 @@
         <p>Zustand: @Field(data, "state", "status")</p>
         @if (data.TryGetProperty("error", out var error)) { <p>@error</p> }
     }
-    <details class="messages"><summary>Nachricht und Diagnose</summary><pre class="live-json">@JsonSerializer.Serialize(data, JsonOptions)</pre></details>
-</details>
+    <details class="messages">
+        <summary>Technische Details</summary>
+        @foreach (var entry in new[] { Message }.Concat(RelatedMessages))
+        {
+            <p><code>@entry.Topic</code> · @entry.ReceivedAt.ToString("HH:mm:ss 'UTC'")</p>
+            <pre class="live-json">@JsonSerializer.Serialize(entry.Data, JsonOptions)</pre>
+        }
+    </details>
+</article>
 
 @code {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     [Parameter, EditorRequired] public LiveMessage Message { get; set; } = null!;
     [Parameter, EditorRequired] public LiveSnapshot Snapshot { get; set; } = null!;
-    [Parameter] public bool InitiallyOpen { get; set; }
+    [Parameter] public IReadOnlyList<LiveMessage> RelatedMessages { get; set; } = [];
 
     private string Validity(LiveMessage message)
     {

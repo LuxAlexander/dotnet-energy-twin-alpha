@@ -6,6 +6,7 @@
 @using Microsoft.JSInterop
 @inject InstanceStore InstanceStore
 @inject ProcessManager ProcessManager
+@inject PlantStatus Plant
 @inject IJSRuntime JS
 
 <a class="skip-link" href="#main-content">Zum Inhalt</a>
@@ -40,8 +41,21 @@
                 <option value="system">System</option>
                 <option value="light">Hell</option>
                 <option value="dark">Dunkel</option>
+
             </select>
         </label>
+        <fieldset class="accent-picker">
+            <legend>Akzentfarbe</legend>
+            <div class="accent-options">
+                @foreach (var (color, label) in AccentPresets)
+                {
+                    <button class="accent-swatch" style="--swatch: @color" aria-label="@label" title="@label"
+                            aria-pressed="@(_accent == color ? "true" : "false")" @onclick="() => SetAccentAsync(color)"></button>
+                }
+            </div>
+            <label class="custom-accent">Eigene Farbe <input type="color" @bind="_accent" @bind:after="ApplyAccentAsync" /></label>
+        </fieldset>
+        <label class="custom-accent primary-picker">Hauptfarbe <input type="color" @bind="_primary" @bind:after="ApplyPrimaryAsync" /></label>
     </aside>
     <div class="workspace">
         <header class="topbar">
@@ -64,18 +78,30 @@
                 <button class="button-primary" @onclick="StartPlant" disabled="@(_busy || _commandBusy || AllRunning)">
                     @(_busy && !_confirmClose ? "Start läuft…" : "Alles starten")
                 </button>
-                <button class="button-danger" @onclick="RequestCloseAll" disabled="@(_busy || _commandBusy || _confirmClose)">Alles beenden</button>
+                <button class="button-danger" @onclick="RequestCloseAll" disabled="@(_busy || _commandBusy || _confirmClose)">Alles stoppen</button>
             </div>
+            <nav class="service-flags" aria-label="Dienststatus">
+                <a class="@(_masterAvailable ? "ready" : "")" href="/module/master">Master @(_masterAvailable ? "bestätigt" : "nicht bestätigt")</a>
+                <a class="@(_mqttConnected ? "ready" : ProcessManager.BrokerStarting ? "pending" : ProcessManager.StartFailure("broker") is not null ? "failed" : "")" href="/mqtt-nachrichten#kommunikation">MQTT @(_mqttConnected ? "verbunden" : ProcessManager.BrokerStarting ? "startet" : "getrennt")</a>
+                <a class="@(_gateway == "online" ? "ready" : _gateway == "offline" ? "failed" : "")" href="/module/gateway">Gateway @(_gateway is "online" or "offline" ? _gateway : "nicht bestätigt")</a>
+                <a class="@(_influxReachable ? "ready" : ProcessManager.StartFailure("influxdb") is not null ? "failed" : "")" href="/mqtt-nachrichten#datenbank">InfluxDB @(_influxReachable ? "Port erreichbar" : "nicht erreichbar")</a>
+            </nav>
         </header>
         @if (_busy && !_confirmClose)
         {
-            <p role="status">Start läuft … Ein fehlendes PV-, Kühlhaus- oder Ladesäulen-Image wird automatisch erstellt. Das kann beim ersten Mal mehrere Minuten dauern und benötigt Internet.</p>
+            <div class="action-panel start-progress" role="status">
+                <strong><span class="start-spinner" aria-hidden="true"></span> @(_startLabel ?? "System wird gestartet …")</strong>
+                @if (ProcessManager.IsBuildingDeviceImage)
+                {
+                    <p>Ein Geräte-Image wird erstellt. Das kann mehrere Minuten dauern und benötigt Internet.</p>
+                }
+            </div>
         }
         @if (_confirmClose)
         {
             <div class="action-panel" role="group" aria-labelledby="close-plant-heading">
-                <h2 id="close-plant-heading">Alle Anlagenmodule beenden?</h2>
-                <p>Die Simulation stoppt und Gerätezustände können verloren gehen. RabbitMQ läuft weiter.</p>
+                <h2 id="close-plant-heading">Gesamte Anlage stoppen?</h2>
+                <p>Die Simulation, RabbitMQ und InfluxDB werden gestoppt. Flüchtige Gerätezustände können verloren gehen. Docker-Datenvolumes bleiben erhalten.</p>
                 <div class="actions">
                     <button @onclick="() => _confirmClose = false" disabled="@_busy">Abbrechen</button>
                     <button class="button-danger" @onclick="CloseAll" disabled="@(_busy || _commandBusy)">@(_busy ? "Wird beendet…" : "Beenden bestätigen")</button>
@@ -103,7 +129,7 @@
                 }
             </div>
         }
-        <main id="main-content">@Body</main>
+        <main id="main-content"><CascadingValue Value="this" IsFixed="true">@Body</CascadingValue></main>
     </div>
 </div>
 @code {
@@ -111,8 +137,15 @@
     private Task? _refreshTask;
     private MasterStatus? _masterStatus;
     private bool _masterAvailable;
+    private bool _mqttConnected;
+    private string _gateway = "";
+    private bool _influxReachable;
     private bool _commandBusy;
     private string _theme = "system";
+    private string _accent = "#086075";
+    private string _primary = "#5c728b";
+    private static readonly (string Color, string Label)[] AccentPresets =
+        [("#086075", "Petrol"), ("#25744f", "Grün"), ("#a35a19", "Bernstein"), ("#7753aa", "Violett"), ("#a34662", "Rosé")];
     private bool MasterRunning => _masterStatus?.Current.Mode == SimMode.Running;
     private bool MasterChanging => _masterStatus is { } status && status.Current.Sequence != status.Latest.Sequence;
     private string MasterTone => !_masterAvailable ? "red" : MasterRunning ? "green" : "gold";
@@ -125,15 +158,27 @@
     {
         if (!firstRender) return;
         _theme = await JS.InvokeAsync<string>("energyTwinTheme.get");
+        _accent = await JS.InvokeAsync<string>("energyTwinTheme.getAccent");
+        _primary = await JS.InvokeAsync<string>("energyTwinTheme.getPrimary");
         StateHasChanged();
     }
 
     private async Task ApplyThemeAsync() => await JS.InvokeVoidAsync("energyTwinTheme.set", _theme);
 
+    private async Task SetAccentAsync(string color)
+    {
+        _accent = color;
+        await ApplyAccentAsync();
+    }
+
+    private async Task ApplyAccentAsync() => await JS.InvokeVoidAsync("energyTwinTheme.setAccent", _accent);
+    private async Task ApplyPrimaryAsync() => await JS.InvokeVoidAsync("energyTwinTheme.setPrimary", _primary);
+
     private void DismissResult()
     {
         _lastNotice = null;
         _results = [];
+        _noticeExpires = null;
     }
 
     protected override void OnInitialized() => _refreshTask = RefreshMasterAsync();
@@ -148,6 +193,9 @@
                 await InvokeAsync(() =>
                 {
                     (_masterStatus, _masterAvailable) = MasterControl.Snapshot();
+                    (_mqttConnected, _gateway) = Plant.ReadCommunications();
+                    _influxReachable = ProcessManager.InfluxReachable;
+                    if (_noticeExpires is { } expiry && DateTimeOffset.UtcNow >= expiry) DismissResult();
                     StateHasChanged();
                 });
             } while (await timer.WaitForNextTickAsync(_stop.Token));
@@ -159,7 +207,12 @@
     {
         if (_commandBusy || _busy) return;
         _commandBusy = true;
-        try { _lastNotice = await MasterControl.SendAsync(running, _stop.Token); }
+        try
+        {
+            DismissResult();
+            _lastNotice = await MasterControl.SendAsync(running, _stop.Token);
+            _noticeExpires = DateTimeOffset.UtcNow.AddMinutes(2);
+        }
         finally { _commandBusy = false; }
     }
 
@@ -175,20 +228,42 @@
     private bool _confirmClose;
     private bool _busy;
 
-    private bool AllRunning => InstanceStore.Instances.All(instance =>
-        instance.Kind is ModuleKind.Broker ||
-        ProcessManager.State(instance) is InstanceRunState.ManagedRunning or InstanceRunState.ExternallyReachable);
+    private DateTimeOffset? _noticeExpires;
+    private string? _startLabel;
+
+    public bool CanStartInfrastructure => !_busy && !_commandBusy && !_confirmClose;
+
+    public async Task StartInfrastructureAsync(bool broker)
+    {
+        if (_busy || _commandBusy || _confirmClose) return;
+        _busy = true;
+        _startLabel = broker ? "RabbitMQ wird gestartet …" : "InfluxDB wird gestartet …";
+        DismissResult();
+        StateHasChanged();
+        try
+        {
+            var result = broker ? await ProcessManager.StartBrokerAsync() : await ProcessManager.StartInfluxAsync();
+            _lastNotice = result.Detail;
+            _noticeExpires = DateTimeOffset.UtcNow.AddMinutes(2);
+        }
+        finally { _busy = false; _startLabel = null; StateHasChanged(); }
+    }
+
+    private bool AllRunning => ProcessManager.BrokerReachable && ProcessManager.InfluxReachable && InstanceStore.Instances.All(instance =>
+        instance.Kind is ModuleKind.Broker || ProcessManager.State(instance) is InstanceRunState.ManagedRunning or InstanceRunState.ExternallyReachable);
 
     private async Task StartPlant()
     {
         if (_busy || _commandBusy) return;
         _busy = true;
+        DismissResult();
         try
         {
             var configs = InstanceStore.StartupOrder();
             var results = new List<StartStepResult>();
             var broker = configs.FirstOrDefault(instance => instance.Kind == ModuleKind.Broker);
             if (broker is not null) results.Add(await ProcessManager.StartBrokerAsync());
+            results.Add(await ProcessManager.StartInfluxAsync());
             foreach (var config in configs)
             {
                 if (config.Kind is ModuleKind.Broker) continue;
@@ -226,6 +301,7 @@
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         finally
         {
+            _noticeExpires = DateTimeOffset.UtcNow.AddMinutes(2);
             _confirmClose = false;
             _busy = false;
             StateHasChanged();
@@ -238,12 +314,14 @@
     {
         if (_busy || _commandBusy) return;
         _busy = true;
+        DismissResult();
         try
         {
             _results = await ProcessManager.StopAllAsync(InstanceStore.Instances);
-            _lastNotice = _results.Count == 0
-                ? "Keine verwalteten Prozesse beendet; Broker blieb nicht berührt."
-                : "Geordnetes Schließen abgeschlossen; Broker blieb unberührt.";
+            _lastNotice = _results.All(result => result.Started)
+                ? "Die Anlage wurde gestoppt."
+                : "Stopprunde abgeschlossen. Bitte die Details prüfen.";
+            _noticeExpires = DateTimeOffset.UtcNow.AddMinutes(2);
         }
         finally
         {

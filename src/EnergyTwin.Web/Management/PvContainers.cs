@@ -103,6 +103,9 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         return null;
     }
 
+    private int _imageBuilds;
+    public bool IsBuildingImage => Volatile.Read(ref _imageBuilds) > 0;
+
     public async Task<string?> EnsureImageAsync(CancellationToken cancellationToken = default)
     {
         var result = await DockerAsync(["image", "inspect", "--format", "{{.Id}}", Image], cancellationToken);
@@ -119,6 +122,16 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
             return "Das PV-Image fehlt und kann ohne Dockerfile und PV-Quellcode nicht automatisch erstellt werden. Bitte das vollständige Repository verwenden.";
 
         logger.LogInformation("PV-Image {Image} fehlt und wird automatisch erstellt. Der erste Build kann mehrere Minuten dauern.", Image);
+        Interlocked.Increment(ref _imageBuilds);
+        try
+        {
+            return await BuildImageAsync(dockerfile, root, cancellationToken);
+        }
+        finally { Interlocked.Decrement(ref _imageBuilds); }
+    }
+
+    private async Task<string?> BuildImageAsync(string dockerfile, string root, CancellationToken cancellationToken)
+    {
         var build = await DockerAsync(["build", "--file", dockerfile, "--tag", Image, root], cancellationToken,
             TimeSpan.FromMinutes(10));
         if (!build.Success)

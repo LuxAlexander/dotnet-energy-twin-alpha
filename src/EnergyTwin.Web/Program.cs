@@ -31,6 +31,8 @@ builder.Services.AddSingleton<EnergyTwin.Web.Live.MasterControlClient>();
 builder.Services.AddHostedService<EnergyTwin.Web.Live.MqttReceiver>();
 builder.Services.AddSingleton<PreviewCatalog>();
 builder.Services.AddSingleton<EnergyTwin.Web.Live.PlantStatus>();
+builder.Services.AddSingleton<EnergyTwin.Web.Live.GridHistory>();
+builder.Services.AddHostedService(services => services.GetRequiredService<EnergyTwin.Web.Live.GridHistory>());
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())

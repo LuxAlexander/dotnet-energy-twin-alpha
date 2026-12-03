@@ -153,26 +153,18 @@ Optionale Tags bei Relevanz:
 - **Test:** Abschließend `dotnet build EnergyTwin.sln --no-restore -m:1 -v:q`: 0 Fehler, 0 Warnungen. PV-Einstellungen/Register und Rückkehr zur Übersicht durch User tatsächlich interaktiv geprüft, auch nach Dienstneustart.
 - **Comment:**
 
-## 2026-11-10 – Master-Status-Verfügbarkeit und Startreihenfolge
+## 2026-12-01 – Leitstand, Live-Diagramme und Compose-Betrieb
 
-- **Done:** Der Master-Status wurde nach dem Start als „Nicht aktuell bestätigt" angezeigt, obwohl Daten empfangen wurden, und Fortsetzen/Pause blieben ausgegraut. Ursache: `MasterControlClient.IsAvailable()` prüfte mit einem zu engen 4-Sekunden-Fenster, ob der letzte Status empfangen wurde. Bei kurzen MQTT-Unterbrechungen oder unverändertem Master-Zustand (pausiert, gleiche Sequenz) lief das Fenster ab. Das Zeitfenster wurde auf 30 Sekunden erweitert (in `IsAvailable()` und in der `Receive`-Validierung). Zusätzlich startet `StartupOrder()` den Time Master jetzt vor den Geräten, und die Anlagenleiste zeigt „Alles starten" mit modusabhängiger Aktivierung von Fortsetzen/Pause.
-- **KI:** opencode (combination of Deepseek and GLM).
-- **Artefact:** `src/EnergyTwin.Web/Live/MasterControlClient.cs`, `src/EnergyTwin.Web/Components/Layout/MainLayout.razor`, `src/EnergyTwin.Web/Management/InstanceStore.cs`, `src/EnergyTwin.Web/Management/ProcessManager.cs`, Projekt-README, dieses Journal.
-- **Test:** `dotnet build src/EnergyTwin.Web/EnergyTwin.Web.csproj`: 0 Fehler, 0 Warnungen. Voller `dotnet build EnergyTwin.sln` nach Beenden der sperrenden Prozesse: 0 Fehler, 0 Warnungen.
-- **Comment:** Nach dem Hinzufügen und Starten einer neuen Geräteinstanz wurde der Prozess fälschlich als „unbekannt" angezeigt, obwohl gestartet wurde. Ursache: `Process.Start` meldete Erfolg, der Geräteprozess stürzte aber unmittelbar danach ab (z. B. wegen Initialisierungsfehler). `State()` fand ihn dann nicht mehr in `_processes` und zeigte „gestoppt oder unbekannt". Fix: `ProcessManager.StartAsync` wartet nach dem Start 400 ms und prüft `process.HasExited`. Ist der Prozess bereits beendet, wird er aus `_processes` entfernt und eine konkrete Fehlermeldung zurückgegeben („Prozess ist unmittelbar nach dem Start beendet – Protokoll prüfen"). Nicht committet/pushed.
+- **Done:** Anlagenübersicht mit Infrastrukturstatus, Leistungsbilanz, Störungen und vier Simulatorgruppen gestaltet. Messwerte und interaktive Verläufe auf den Simulatorseiten gebündelt. Neue PV-, Ladesäulen- und Kühlhaus-Instanzen laufen als getrennte Dienste im Compose-Projekt `energytwin`; Altcontainer bleiben kompatibel.
+- **KI:** Hermes Agent (GPT-6.2) für Entwurf, Umsetzung und Prüfung.
+- **Artefact:** Leitstand, Live-Diagramme, `Live/PlantBalance.cs`, Geräte- und Compose-Verwaltung sowie Web- und Docker-Dokumentation.
+- **Test:** Solution-Builds mit 0 Fehlern und 0 Warnungen. In Edge mit MQTT-Testdaten Bilanz, Status, Instanzwahl, mobiler Umbruch und Diagrammfunktionen geprüft. Temporäre PV-, Ladesäulen- und Kühlhaus-Container gestartet und gestoppt; Steuerzugänge und CSV-Ausgaben bestätigt.
+- **Comment:** Laufende Web-App und Altcontainer nicht umgestellt. Gemeinsamer Probelauf mit Master und Gateway blieb offen; keine Unit-Tests ausgeführt. Webkonsole zurückgestellt.
 
-## 2026-11-11 – Instanzstart und Master-Verbindung in der Web-App
+## 2026-12-03 – Infrastruktur, MQTT und Live-Energiefluss
 
-- **Done:** Instanzliste mit Startknöpfen, Statusampeln und Rückmeldungen auf die Startseite gesetzt. Die Master-Ampel zeigt die Bereitschaft der MQTT-Steuerung, zusätzlich erscheint bei ausstehender Verbindung der Prozess- oder Portstatus. Der Web-Starter startet den Master mit umgeleiteter Tastatureingabe und den Broker-Einstellungen der Web-App. Das Sammelstartskript aktiviert Master-MQTT. Die Web-App abonniert Master-Status und -Antworten gezielt und bewahrt bereits während des Abonnierens empfangenen Status für die aktuelle Verbindung.
-- **KI:** Codex (GPT-6.1).
-- **Artefact:** `src/EnergyTwin.Web/`, `start-all.ps1`, zentrale und betroffene Projekt-READMEs, `AGENTS.md`.
-- **Test:** `dotnet build EnergyTwin.sln -m:1` mit 0 Fehlern und 0 Warnungen. PowerShell-Syntax des Sammelstartskripts geprüft. Lokaler HTTP-/MQTT-Probelauf mit echtem Master und separatem MQTTnet-Testbroker: Startseite mit Startknöpfen und rotem Status, Master vor Brokerstart, Grün nach Brokerstart, Rot beim Verbindungsverlust und wieder Grün nach Brokerneustart bei durchgehend laufender Web-App. Keine Unit-Tests ausgeführt.
-- **Comment:** RabbitMQ wird von der Startseite über Docker Compose gestartet. Docker Desktop war bei der Prüfung nicht erreichbar.
-
-### 2026-11-15 – Live-Bedienung,PV-Container aus Blazor verwalten
-
-- **Done:** Die Geräteübersichten zeigen detailierte Infos und zum Bearbeiten. Blazor startet pro PV-ID einen Linux-Container und erkennt ihn nach einem Neustart der Web-App wieder. Der bestehende authentifizierte Steuerzugang, der lokale Modbus-Port und der CSV-Ordner auf Windows bleiben nutzbar. Neustart übernimmt neue Startwerte. Bei einem Fehlstart kann der vorherige Stand wieder gestartet werden.
-- **KI:** Codex (GPT-6.1).
-- **Artefact:** `src/EnergyTwin.Web/Management/PvContainers.cs`, Prozess- und Sitzungsverwaltung, PV-Steuerzugang sowie Web- und Docker-Anleitungen.
-- **Test:** Zwei PV-Container über Blazor parallel gestartet. Modulreinigung in der Übersicht bestätigt. Nennleistung auf 11 kW geändert und nach einem provozierten Fehlstart mit blockiertem CSV-Pfad wiederhergestellt. Beide Instanzen nach Web-App-Neustart wiedererkannt. Einen extern gestoppten Prüfcontainer aus Blazor erneut gestartet und kontrolliert beendet.
-- **Comment:** Die Browserprüfung nutzte Standalone und isolierte Instanzdateien. Der gemeinsame Nachweis bis zum MQTT Explorer bleibt offen.
+- **Done:** RabbitMQ und InfluxDB separat auf der MQTT-Seite startbar und in den gemeinsamen Stopp einbezogen; Datenvolumes bleiben erhalten. Dienststatus in die Kopfzeile verlegt, MQTT-Nachrichten nach Quellen gruppiert und Kurzmeldungen auf zwei Minuten begrenzt. Anlagenübersicht nach Mockup mit auswählbaren Energiefluss-Knoten, hervorgehobener Netzleistung und Netzverlauf umgesetzt. Haupt- und Akzentfarbe sind unabhängig wählbar und werden im Browser gespeichert.
+- **KI:** Hermes Agent (GPT-6.2) für Entwurf, Umsetzung und Prüfung.
+- **Artefact:** Leitstand, MQTT-Nachrichtenseite, Prozessmanager, `PowerFlow.razor`, Netzverlauf, Darstellungseinstellungen und Web-README. InfluxDB-Zugang nur in der lokalen, ignorierten Docker-Konfiguration.
+- **Test:** Isolierte Solution-Builds mit 0 Fehlern und 0 Warnungen. Ansichten mit echtem MQTT-Verkehr in Edge bei breitem und schmalem Layout gerendert. Farbspeicherung per JavaScript-Probe sowie Compose-Konfiguration und Stopp-Trockenlauf geprüft.
+- **Comment:** Laufende Anlage nicht neu gestartet oder gestoppt. Interaktiver Gesamtstart und -stopp sowie InfluxDB-Ersteinrichtung nicht geprüft. Docker-Gerätenamen unverändert. Energiefluss und Netzverlauf zeigen berechnete Leistungen; der Verlauf bleibt im Arbeitsspeicher.

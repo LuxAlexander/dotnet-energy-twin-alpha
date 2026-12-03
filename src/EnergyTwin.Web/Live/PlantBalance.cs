@@ -9,6 +9,8 @@ public sealed record PlantBalance(PowerGroup Generation, PowerGroup Consumption,
 {
     public int Expected => Generation.Expected + Consumption.Expected + Battery.Expected;
     public int Received => Generation.Received + Consumption.Received + Battery.Received;
+    public PowerGroup Chargers { get; init; } = new(0, 0, 0);
+    public PowerGroup ColdStores { get; init; } = new(0, 0, 0);
 
     public static PlantBalance From(IReadOnlyList<(ModuleKind Kind, double? Power)> samples)
     {
@@ -18,7 +20,11 @@ public sealed record PlantBalance(PowerGroup Generation, PowerGroup Consumption,
         // In allen Registern bedeutet positives Vorzeichen Aufnahme, negatives Vorzeichen Abgabe.
         var gridImport = samples.Count == 0 ? null : generation.Kilowatts + consumption.Kilowatts + battery.Kilowatts;
         return new(generation with { Kilowatts = -generation.Kilowatts }, consumption, battery,
-            gridImport is { } total && double.IsFinite(total) ? total : null);
+            gridImport is { } total && double.IsFinite(total) ? total : null)
+        {
+            Chargers = Group(ModuleKind.Charger),
+            ColdStores = Group(ModuleKind.ColdStore)
+        };
 
         PowerGroup Group(params ModuleKind[] kinds)
         {

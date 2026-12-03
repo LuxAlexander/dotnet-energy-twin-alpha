@@ -14,21 +14,29 @@ dotnet run --project src/EnergyTwin.Web
 kein automatischer Browser-, Broker- oder Simulatorstart. Port über `--Web:Port=5181`
 oder `Web__Port` (1024–65535). Alle Browserdateien werden lokal ausgeliefert.
 
-Unter „Darstellung“ lassen sich System, Hell und Dunkel wählen. Die Auswahl wird im jeweiligen
-Browser gespeichert. Unter „Module und Geräte“ lässt sich jede Kategorie einzeln ein- und ausklappen.
+Unter „Darstellung“ lassen sich System, Hell und Dunkel wählen. Farbfelder und ein Farbwähler setzen die Akzentfarbe;
+der zweite Farbwähler tönt Hintergrund, Seitenleiste und Karten unabhängig davon. Modus und beide Farben werden
+im Browser gespeichert. Status- und Diagrammfarben behalten ihre Bedeutung.
+Unter „Module und Geräte“ lässt sich jede Kategorie einzeln ein- und ausklappen.
 
 ## Anlagenübersicht und Fehlerdiagnose
 
-Der Leitstand bündelt die virtuelle Uhr mit Master-Steuerung, den Verbindungsstatus von Master, MQTT und Gateway,
-eine kompakte Anlagenbilanz sowie aktuelle Störungen. Die vier Karten für PV, Batterie, Ladesäule und Kühlhaus
+Der Leitstand bündelt die virtuelle Uhr mit Master-Steuerung, Dienststatus, Anlagenbilanz und aktuelle Störungen.
+Die vier Karten für PV, Batterie, Ladesäule und Kühlhaus
 zeigen den Betriebsstatus; „Instanz auswählen“ öffnet bei mehreren Geräten die Liste. Einzelmesswerte und
-Diagramme stehen weiterhin nur auf den Simulatorseiten. Einzelne Instanzen werden in ihren Einstellungen gestartet.
+Geräteverläufe stehen auf den Simulatorseiten. Einzelne Instanzen werden in ihren Einstellungen gestartet.
 
 Die Anlagenbilanz summiert die Wirkleistung in kW: PV, Lade- und Kühlverbrauch sowie Speicherleistung (positiv
 beim Laden, negativ beim Entladen). Positiver Gesamtsaldo bedeutet rechnerischen Netzbezug, negativer Überschuss;
 der Saldo ist kein Messwert am Netzanschluss. Berücksichtigt werden aktuelle, gültige Gateway-Messwerte des
 bestätigten Master-Laufs. Fehlt bei erkannten aktiven bzw. erreichbaren Feldgeräten ein verwendbarer Messwert,
 zeigt die Bilanz „Unvollständig“ und keinen Gesamtsaldo.
+Das Energieflussbild zeigt Netz, PV, Speicher, Ladesäulen und Kühlhäuser an einer schematischen Sammelschiene.
+Pfeile zeigen die Richtung und Linienbreiten die relativen Leistungen; fehlende Werte werden nicht als null dargestellt.
+Ein Klick auf einen Knoten zeigt den aktuellen Wert und gegebenenfalls den Link zur Instanzauswahl.
+Auf schmalen Bildschirmen wird das Schaubild zur Liste. Der Netzleistungsverlauf darunter zeigt bis zu 360 Stichproben auf der virtuellen Zeitachse: Bezug oberhalb,
+Einspeisung unterhalb der Nulllinie. Unvollständige Bilanzen bleiben Lücken. Ein Wechsel des Master-Laufs
+oder ein Neustart des Webdienstes setzt den Verlauf zurück; er wird nicht in InfluxDB gespeichert.
 
 „Fehlerdiagnose“ zeigt erkannte Gerätestörungen, Verbindungsprobleme und fehlgeschlagene Starts mit einem
 Link zur betroffenen Instanz. Gesunde und regulär gestoppte Geräte erscheinen dort nicht. Gespeicherte
@@ -36,13 +44,16 @@ Startfehlermeldungen lassen sich ausblenden und verschwinden nach einem erfolgre
 
 ## Live-Empfang
 
-„MQTT-Nachrichten“ öffnet MQTT-Topics aus RabbitMQ samt Suche und Rohdaten. Live-Kennzahlen und Register
-eines Feldgeräts stehen auf seiner Simulatorseite.
+„MQTT-Nachrichten“ gruppiert den Empfang nach Geräten, Gateway, Wetter und weiteren Quellen.
+Unter „Geräte“ führt der Gerätetyp direkt zur Karte der Instanz. Beim Wetter führt der Standort zur Karte.
+Der Statuspunkt neben dem Titel zeigt die Verbindung: Grün = verbunden, Gelb = Broker startet,
+Rot = Fehler, Grau = Broker läuft nicht. Live-Kennzahlen und Register stehen auch auf der Simulatorseite.
+Die Kopfzeile zeigt die Zustände für Master, MQTT, Gateway und den lokalen InfluxDB-Port auf allen Seiten.
 Für Gerätedaten das Gateway starten, für Wetterdaten den Wetterdienst. Der Start über die Web-App aktiviert Wetter-MQTT.
 Die Anzeige enthält Messwerte mit Einheit, virtuelle Zeit, Lauf, Sequenz, Qualität,
 reale Empfangszeit sowie die empfangene JSON-Nachricht zur Diagnose.
-Neue Gerätekennungen erscheinen automatisch. Topics sind durchsuchbar.
-In „MQTT-Nachrichten“ lassen sich einzelne Topics aufklappen. Pastellfarbene Karten kennzeichnen die Messwerte, etwa Leistung
+Neue Gerätekennungen erscheinen automatisch. Anzeigenamen und Topics sind durchsuchbar; unveränderte Topics
+und JSON-Nutzlasten stehen unter „Technische Details“. Pastellfarbene Karten kennzeichnen die Messwerte, etwa Leistung
 in Gelb, Energie in Grün, Temperatur in Pfirsich und elektrische Größen in Blau.
 Prozessstatus und globale Master-Zeit werden nicht aus einzelnen Geräten abgeleitet.
 
@@ -104,15 +115,19 @@ Bei einem belegten Geräteport bleibt der Start gesperrt. Bei getrenntem oder ve
 verbinden sich Web-App und Master automatisch erneut.
 
 Im Reiter „Einstellungen" einer Instanz: Starten, Beenden und Löschen
-(allein für Geräteinstanzen). „Alles starten" startet Broker (docker compose), den Time Master
+(allein für Geräteinstanzen). Unter „MQTT-Nachrichten“ lassen sich RabbitMQ („Kommunikation“) und
+InfluxDB („Datenbank“) separat starten.
+„Alles starten" startet RabbitMQ und InfluxDB über Docker Compose und wartet auf ihre Healthchecks, dann startet es den Time Master
 (zunächst pausiert), dann Gateway, Wetterdienst und Geräte in dieser Reihenfolge. Sobald die Steuerung
 bereit ist, sendet „Alles starten" innerhalb der Wartezeit den Fortsetzen-Befehl. Läuft die Wartezeit
 ab, kann der Master nach dem Verbindungsaufbau manuell fortgesetzt werden. Ist ein Port belegt oder läuft
-unser Master bereits extern, wird das Modul übersprungen (Meldung pro Modul). „Alles starten" ist deaktiviert, sobald alle Module laufen; „Alles geordnet schließen" stoppt nach Bestätigung Master → Geräte
-→ Wetter → Gateway; der Broker bleibt unberührt.
+unser Master bereits extern, wird das Modul übersprungen (Meldung pro Modul). Der Startbereich zeigt den Fortschritt
+und weist nur bei einem laufenden Geräte-Image-Build auf Internetbedarf hin. Kurzmeldungen verschwinden nach zwei Minuten.
+„Alles starten" ist deaktiviert, sobald alle Module laufen; „Alles stoppen" stoppt nach Bestätigung Master → Geräte
+→ Wetter → Gateway → RabbitMQ und InfluxDB, ohne Docker-Datenvolumes zu löschen.
 
 Grenzen: Nach einem Webdienst-Neustart laufen Prozesse weiter und werden an Port und Kommandozeile
-wiedererkannt; sie können dann über „Einstellungen → Beenden" bzw. „Alles geordnet schließen"
+wiedererkannt; sie können dann über „Einstellungen → Beenden" bzw. „Alles stoppen"
 geordnet beendet werden. Programme fremder Anbieter auf belegten Ports werden geschützt und nicht
 berührt. „Alles starten" startet keine Module doppelt: belegt ein Port oder läuft unser Master
 bereits extern, wird das Modul übersprungen (Meldung pro Modul). Ein laufendes Gateway wird dagegen

@@ -378,7 +378,7 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
         return new StartStepResult(config.Id, true, okText);
     }
 
-    /// <summary>Geordnete Reihenfolge: Master zuerst, dann Geräte, Wetter und Gateway; Broker nicht berührt.</summary>
+    /// <summary>Geordnete Reihenfolge: Master zuerst, dann Geräte, Wetter, Gateway und Infrastruktur.</summary>
     public async Task<IReadOnlyList<StartStepResult>> StopAllAsync(IReadOnlyList<InstanceConfig> configs)
     {
         var order = new[] { ModuleKind.Master, ModuleKind.Charger, ModuleKind.ColdStore, ModuleKind.Battery, ModuleKind.Pv, ModuleKind.Weather, ModuleKind.Gateway };
@@ -391,6 +391,8 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
                 if (result is not null) results.Add(result);
             }
         }
+        results.Add(await ChangeInfrastructureAsync("broker", "rabbitmq", "RabbitMQ", false));
+        results.Add(await ChangeInfrastructureAsync("influxdb", "influxdb", "InfluxDB", false));
         return results;
     }
 
@@ -503,15 +505,36 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
         catch (Exception) { return null; }
     }
 
-    /// <summary>Startet den vorhandenen RabbitMQ-Container über docker compose; Fehler enthalten die docker-Ausgabe.</summary>
-    public async Task<StartStepResult> StartBrokerAsync() => TrackStart(await StartBrokerCoreAsync());
+    public bool IsBuildingDeviceImage => pvContainers.IsBuildingImage || coldStoreContainers.IsBuildingImage || chargerContainers.IsBuildingImage;
+    public bool BrokerReachable => !PortProbe.IsFree(configuration.GetValue("Mqtt:Port", 1883));
+    public bool InfluxReachable => !PortProbe.IsFree(8086);
 
-    private async Task<StartStepResult> StartBrokerCoreAsync()
+    public bool BrokerStarting => Volatile.Read(ref _brokerStarting) > 0;
+    private int _brokerStarting;
+
+    public async Task<StartStepResult> StartBrokerAsync()
+    {
+        Interlocked.Increment(ref _brokerStarting);
+        try { return TrackStart(await ChangeInfrastructureAsync("broker", "rabbitmq", "RabbitMQ", true)); }
+        finally { Interlocked.Decrement(ref _brokerStarting); }
+    }
+
+    public async Task<StartStepResult> StartInfluxAsync() =>
+        TrackStart(await ChangeInfrastructureAsync("influxdb", "influxdb", "InfluxDB", true));
+
+    private async Task<StartStepResult> ChangeInfrastructureAsync(string id, string service, string name, bool start)
+    {
+        await _actions.WaitAsync();
+        try { return await RunInfrastructureComposeAsync(id, service, name, start); }
+        finally { _actions.Release(); }
+    }
+
+    private async Task<StartStepResult> RunInfrastructureComposeAsync(string id, string service, string name, bool start)
     {
         var composeDirectory = Path.Combine(_repoRoot, "docker");
-        var (fileName, arguments) = ComposeCommand();
+        var (fileName, arguments) = ComposeCommand(start ? $"up --wait --wait-timeout 120 {service}" : $"stop {service}");
         if (fileName is null)
-            return new StartStepResult("broker", false, "docker wurde nicht gefunden — Docker Desktop installiert und läuft?");
+            return new(id, false, "Docker wurde nicht gefunden — Docker Desktop installiert und läuft?");
 
         string output;
         int exitCode;
@@ -527,8 +550,8 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
             };
             SimulatorCompose.ProtectOtherServices(psi);
             using var process = Process.Start(psi);
-            if (process is null) return new StartStepResult("broker", false, "docker compose konnte nicht gestartet werden.");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            if (process is null) return new(id, false, "Docker Compose konnte nicht gestartet werden.");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
             var streams = await Task.WhenAll(stdout, stderr);
@@ -538,25 +561,25 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
         }
         catch (System.ComponentModel.Win32Exception exception)
         {
-            return new StartStepResult("broker", false, $"docker nicht startbar: {exception.Message}");
+            return new(id, false, $"Docker nicht startbar: {exception.Message}");
         }
         catch (Exception exception)
         {
-            return new StartStepResult("broker", false, $"docker compose: {exception.Message}");
+            return new(id, false, $"Docker Compose: {exception.Message}");
         }
         if (exitCode != 0)
         {
             var detail = FirstLine(output) is { } line ? $" docker: {line}" : string.Empty;
-            return new StartStepResult("broker", false, $"docker compose beendet mit Code {exitCode} — Docker läuft? {detail}".Trim());
+            return new(id, false, $"Docker Compose beendet mit Code {exitCode} — Docker läuft? {detail}".Trim());
         }
-        var note = FirstLine(output) is { } first ? $" ({first})" : string.Empty;
-        return new StartStepResult("broker", true, $"docker compose: Broker gestartet oder bereits laufend.{note}");
+        if (!start) DismissStartFailure(id);
+        return new(id, true, start ? $"{name} ist bereit." : $"{name} läuft nicht mehr.");
     }
 
-    private static (string? FileName, string Arguments) ComposeCommand()
+    private static (string? FileName, string Arguments) ComposeCommand(string action)
     {
         var context = OperatingSystem.IsWindows() ? "--context desktop-linux " : "";
-        var arguments = $"{context}compose --project-name {SimulatorCompose.Project} --file docker-compose.yml up --detach rabbitmq influxdb";
+        var arguments = $"{context}compose --project-name {SimulatorCompose.Project} --file docker-compose.yml {action}";
         if (RunCapture("docker", "version --format \"{{.Client.Version}}\"", 15) is not null)
             return ("docker", arguments);
         var candidates = new[]

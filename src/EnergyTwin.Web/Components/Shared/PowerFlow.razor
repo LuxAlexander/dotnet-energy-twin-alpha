@@ -1,0 +1,95 @@
+@using System.Globalization
+
+@{
+    var branches = new Branch[]
+    {
+        new("PV-Anlagen", "solar", GroupValue(Balance.Generation), "Erzeugung", "Eigenbedarf", ModuleKind.Pv, Balance.Generation.Expected == 0),
+        new("Stromnetz", "grid", Balance.GridImport, "Bezug", "Einspeisung"),
+        new("Batteriespeicher", "battery", -GroupValue(Balance.Battery), "Entlädt", "Lädt", ModuleKind.Battery, Balance.Battery.Expected == 0),
+        new("Ladesäulen", "load", -GroupValue(Balance.Chargers), "Abgabe", "Verbrauch", ModuleKind.Charger, Balance.Chargers.Expected == 0),
+        new("Kühlhäuser", "load", -GroupValue(Balance.ColdStores), "Abgabe", "Verbrauch", ModuleKind.ColdStore, Balance.ColdStores.Expected == 0)
+    };
+    var peak = branches.Max(branch => Math.Abs(branch.Supply ?? 0));
+    var selected = branches[_selected];
+}
+<section class="power-flow" aria-labelledby="power-flow-heading">
+    <header class="flow-heading">
+        <div><h3 id="power-flow-heading">Energiefluss</h3><span>Berechnete Momentanleistung</span></div>
+        <div class="flow-net">
+            <strong>@(Balance.GridImport is { } power ? $"{LiveView.Format(Math.Abs(power))} kW" : "Keine Daten")</strong>
+            <span>@(Balance.GridImport switch { > 0 => "Bezug aus dem Netz", < 0 => "Einspeisung ins Netz", _ => "Netzbilanz" })</span>
+        </div>
+    </header>
+    <div class="flow-board">
+        <div class="flow-branches">
+            <div class="flow-bus-label"><strong>Sammelschiene</strong><small>Schematische Bilanz</small></div>
+            <svg class="flow-wires" viewBox="0 0 1000 214" preserveAspectRatio="none" aria-hidden="true">
+                @for (var index = 0; index < branches.Length; index++)
+                {
+                    var branch = branches[index];
+                    var wire = Wires[index];
+                    <g class="@branch.Tone @Direction(branch)" style="--flow-width: @Width(branch.Supply, peak)">
+                        <path d="@wire.Path" class="wire-line" />
+                        @if (branch.Supply is not null and not 0)
+                        {
+                            var right = (branch.Supply > 0) == (index < 3);
+                            <path d="M-5 -6 L5 0 L-5 6 Z" class="wire-tip" transform="translate(@wire.X @wire.Y) rotate(@(right ? 0 : 180))" />
+                        }
+                    </g>
+                }
+            </svg>
+            @for (var index = 0; index < branches.Length; index++)
+            {
+                var position = index;
+                var branch = branches[index];
+                <div class="flow-branch @branch.Tone branch-@index" @key="branch.Name">
+                    <button class="flow-node" aria-pressed="@(_selected == index ? "true" : "false")" @onclick="() => _selected = position">
+                        <strong>@branch.Name</strong>
+                        <span class="flow-reading">@Reading(branch)</span>
+                    </button>
+                    <div class="flow-link @Direction(branch)" style="--flow-width: @Width(branch.Supply, peak)" aria-hidden="true"><span></span></div>
+                </div>
+            }
+        </div>
+        <div class="flow-detail">
+            <strong>@selected.Name</strong><span>@Reading(selected)</span>
+            @if (selected.Device is { } device)
+            {
+                <a href="@($"#simulator-{device}")">Zu den Instanzen →</a>
+            }
+            else { <span>Saldo der aktiven Feldgeräte, keine Messung am Netzanschluss.</span> }
+        </div>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public PlantBalance Balance { get; set; } = null!;
+    private int _selected = 1;
+
+    private static readonly (string Path, int X, int Y)[] Wires =
+    [
+        ("M280 31H332Q350 31 350 49V72Q350 90 368 90H390", 315, 31),
+        ("M280 107H390", 335, 107),
+        ("M280 183H332Q350 183 350 165V142Q350 124 368 124H390", 315, 183),
+        ("M610 90H632Q650 90 650 72V49Q650 31 668 31H720", 686, 31),
+        ("M610 124H632Q650 124 650 142V165Q650 183 668 183H720", 686, 183)
+    ];
+
+    private sealed record Branch(string Name, string Tone, double? Supply, string IntoBus, string OutOfBus,
+        ModuleKind? Device = null, bool Inactive = false);
+
+    private static double? GroupValue(PowerGroup group) => group.Expected == 0 ? null : group.Kilowatts;
+    private static string Direction(Branch branch) => branch.Supply switch
+    {
+        null => "unknown", 0 => "idle", > 0 => "to-bus", _ => "from-bus"
+    };
+    private static string Reading(Branch branch) => branch.Inactive ? "Nicht aktiv" : branch.Supply switch
+    {
+        null => "Keine Daten",
+        0 => "0 kW · kein Fluss",
+        double value => $"{LiveView.Format(Math.Abs(value))} kW · {(value > 0 ? branch.IntoBus : branch.OutOfBus)}"
+    };
+
+    private static string Width(double? value, double peak) => value is { } power && peak > 0
+        ? (2 + 8 * (Math.Abs(power) / peak)).ToString("0.##", CultureInfo.InvariantCulture) + "px" : "2px";
+}

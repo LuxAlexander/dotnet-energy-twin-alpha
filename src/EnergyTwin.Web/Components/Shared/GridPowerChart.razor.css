@@ -1,0 +1,49 @@
+.grid-chart {
+    border-top: 1px solid var(--line);
+    margin-top: 18px;
+    padding-top: 18px;
+}
+
+.grid-chart header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.grid-chart h3, .grid-chart header p { margin: 0; }
+.grid-chart h3 { font-size: 1.15rem; }
+.grid-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .85rem; }
+.grid-import { color: var(--orange); }
+.grid-export { color: var(--blue); }
+.grid-legend span::before {
+    content: "";
+    display: inline-block;
+    vertical-align: middle;
+    width: 14px;
+    height: 3px;
+    margin-right: 6px;
+    background: currentColor;
+}
+
+.grid-empty {
+    margin: 12px 0 0;
+    padding: 28px 16px;
+    color: var(--muted);
+    background: var(--background);
+    border-radius: 8px;
+}
+
+.grid-plot {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 8px 12px;
+    margin-top: 16px;
+    color: var(--muted);
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.grid-axis, .grid-time { display: flex; justify-content: space-between; }
+.grid-axis { flex-direction: column; text-align: right; }
+.grid-time { grid-column: 2; column-gap: 8px; flex-wrap: wrap; }
+.grid-plot svg { width: 100%; height: clamp(140px, 23vw, 220px); overflow: visible; }
+.grid-plot path { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.grid-plot circle { fill: currentColor; }
+.grid-plot .grid-zero { stroke: var(--muted); stroke-width: 1; }
+.grid-import-area { fill: var(--orange); opacity: .07; }
+.grid-export-area { fill: var(--blue); opacity: .07; }

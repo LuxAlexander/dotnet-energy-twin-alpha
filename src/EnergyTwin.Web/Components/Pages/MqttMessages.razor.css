@@ -1,0 +1,64 @@
+.mqtt-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.mqtt-light {
+    position: relative;
+    flex: 0 0 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #808995;
+}
+
+.mqtt-light.online { background: #279544; }
+.mqtt-light.starting { background: #d29a00; }
+.mqtt-light.failed { background: #d63b43; }
+
+.mqtt-light:is(:hover, :focus-visible)::after {
+    content: attr(data-label);
+    position: absolute;
+    z-index: 1;
+    top: 20px;
+    left: 0;
+    width: max-content;
+    max-width: min(250px, 70vw);
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: .85rem;
+    font-weight: normal;
+}
+
+.mqtt-group {
+    margin-block: 8px;
+}
+
+.mqtt-group > summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.service-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.service-card {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    overflow-wrap: anywhere;
+}
+
+.service-card h2, .service-card p { margin: 0; }
+.service-card button { justify-self: start; margin-top: 6px; }
+.service-card:target { outline: 2px solid var(--accent); outline-offset: -2px; }

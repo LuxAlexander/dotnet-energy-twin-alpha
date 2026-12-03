@@ -1,19 +1,5 @@
-.live-topic > summary {
-    padding-block: 6px;
-    cursor: pointer;
-}
-
-.live-topic > summary strong {
+.live-topic code {
     overflow-wrap: anywhere;
-}
-
-.live-topic > summary .small {
-    display: inline-block;
-    margin-inline-start: 12px;
-}
-
-.live-topic[open] > summary {
-    margin-block-end: 8px;
 }
 
 .metric-power { --metric-fill: #fff0bb; }
