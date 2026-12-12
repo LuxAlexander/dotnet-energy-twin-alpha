@@ -399,11 +399,12 @@ Besonderheiten der PV-Anlage:
   Modbus, Gateway und RabbitMQ; PV-01 mit 18 Messwerten und `good/running` empfangen.
   [Nachweis und Grenzen](../../../docs/nachweise/2026-11-08-docker-alexander/README.md).
   Dies ist ein Empfangsnachweis, kein neuer vollständiger Testlauf der PV und keine interaktive Bedienprüfung.
+- LB05-Vorbereitung: Ein isolierter Probelauf mit echter TCP-Zeitverteilung prüfte den internen Abschnittszähler bei Pause, Wiederverbindung, Master-Wechsel mit gleicher Laufnummer und neuem Lauf. Modbus-Ausgabe und Historisierung waren nicht Bestandteil dieser Probe.
 
 ### Bekannte Probleme
 - Das lokale Auto-Wetter (nur `--weather off` bzw. standalone) ist nur mit `--seed` wiederholbar.
 - Die Wetterabfrage läuft über HTTP ohne Authentifizierung (nur lokales Netz, kein Internet nötig).
 - Die Modultemperatur startet immer bei 12 °C (Einschwingen dauert einige Stunden Modellzeit).
-- Ein Neustart im Master behält den Gerätezustand (Energie, Verschmutzung); nur die Tagesenergie wird bei einem Datumswechsel zurückgesetzt.
+- Ein Neustart im Master behält Gesamtenergie und Verschmutzung; die Tagesenergie wird bei einem Datumswechsel zurückgesetzt. Der interne LB05-Abschnittszähler startet bei einem Wechsel der Master-Sitzung oder Laufnummer bei null. Seine Ausgabe über Modbus, CSV oder Web bleibt unverändert offen.
 - Die interaktive Anzeige und die Tasten sind nach dem Umbau nur mit umgeleiteter Ausgabe geprüft, noch nicht in einem echten Terminalfenster.
 - Die versionierte Beispiel-CSV `docs/data/pv-simulation.csv` wird nicht mehr überschrieben (neuer Dateiname je Lauf).

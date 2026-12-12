@@ -1,0 +1,21 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using TelemetryPersistence;
+
+var builder = Host.CreateApplicationBuilder(args);
+var settings = WorkerSettings.Load(builder.Configuration);
+if (settings is null)
+{
+    Console.Error.WriteLine("Konfiguration fehlt oder ist ungültig. MQTT-Einstellungen sowie Influx:Url, Influx:Organization, Influx:Bucket und ENERGYTWIN_INFLUX_TOKEN prüfen. Der Pilot schreibt nicht nach Live-Sim-Data.");
+    return 2;
+}
+
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton<IMessageMapper, WeatherMapper>();
+builder.Services.AddHttpClient<ITelemetryWriter, InfluxHttpWriter>(client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+builder.Services.AddHostedService<TelemetryWorker>();
+using var host = builder.Build();
+await host.RunAsync();
+return Environment.ExitCode;

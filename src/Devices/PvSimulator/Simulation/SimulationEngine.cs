@@ -33,7 +33,8 @@ public sealed partial class SimulationEngine
     private readonly PvSystem _pv;
     private readonly PvFaultModel _faults;
     private readonly Random _random;
-    private readonly StepScheduler _scheduler;
+    private StepScheduler _scheduler;
+    private Guid? _modelMasterSession;
     private readonly PvModbus? _modbus;
     private readonly WeatherClient? _weather;
     private string _weatherStatus = "aus (--weather off)";
@@ -50,6 +51,7 @@ public sealed partial class SimulationEngine
 
     public PvSystem Pv => _pv;
     public DeviceTimeSource Time { get; }
+    public static Guid PvSessionId { get; } = Guid.NewGuid();
 
     /// <summary>Virtuelle Zeit des dargestellten Zustands (nach dem letzten Schritt); <c>null</c> bis zur ersten Zeit.</summary>
     public DateTime? SimulationTime { get; private set; }
@@ -168,15 +170,27 @@ public sealed partial class SimulationEngine
         if (!Time.HasTime)
             return;
 
+        var masterSession = Time.MasterSession;
+        var runId = Time.Clock.RunId;
         // Standalone beginnt genau bei --start (die lokale Uhr läuft seit dem Programmstart schon)
         var clockNow = _scheduler.ModelTime is null && Time.IsStandalone ? _config.TimeSync.StandaloneStart : Time.Clock.Now;
-        var update = _scheduler.Update(clockNow, Time.Clock.RunId);
+        // Die gemeinsame Zeitquelle liefert getrennte Werte. Einen erkennbaren Wechsel in dieser Abfrage nicht verrechnen.
+        if (masterSession is null || runId == 0 || clockNow == DateTime.MinValue ||
+            runId != Time.Clock.RunId || masterSession != Time.MasterSession)
+            return;
+
+        bool newMaster = _modelMasterSession is { } previous && previous != masterSession;
+        if (newMaster)
+            _scheduler = new StepScheduler(_scheduler.Step, _scheduler.MaxCatchUpSteps);
+        _modelMasterSession = masterSession;
+        var update = _scheduler.Update(clockNow, runId);
 
         switch (update.Kind)
         {
             case StepUpdateKind.Started:
             case StepUpdateKind.Restarted:
-                if (update.Kind == StepUpdateKind.Restarted)
+                _pv.ResetSegmentEnergy();
+                if (newMaster || update.Kind == StepUpdateKind.Restarted)
                 {
                     SetNotification($"Neustart durch den Master: Lauf {RunId} ab {update.ModelTime.ToString("dd.MM.yyyy HH:mm", Culture)}.");
                     if (update.ModelTime.Date != _currentDay)

@@ -22,6 +22,9 @@ public sealed class PvSystem : IDevice
     public double DailyEnergyKwh { get; private set; }
     public double TotalEnergyKwh { get; private set; }
 
+    /// <summary>Erzeugte Energie im aktuellen Laufabschnitt dieses PV-Prozesses.</summary>
+    public double SegmentEnergyKwh { get; private set; }
+
     public FaultType ActiveFault => _faults.ActiveFault;
     public bool HasFault => _faults.HasFault;
     public double ModuleTemperatureC => _faults.ModuleTemperatureC;
@@ -95,7 +98,10 @@ public sealed class PvSystem : IDevice
         double produced = PowerKw * elapsedSimHours;
         DailyEnergyKwh = Math.Round(DailyEnergyKwh + produced, 4);
         TotalEnergyKwh = Math.Round(TotalEnergyKwh + produced, 4);
+        SegmentEnergyKwh = Math.Round(SegmentEnergyKwh + produced, 4);
     }
 
     public void ResetDailyEnergy() => DailyEnergyKwh = 0.0;
+
+    internal void ResetSegmentEnergy() => SegmentEnergyKwh = 0.0;
 }

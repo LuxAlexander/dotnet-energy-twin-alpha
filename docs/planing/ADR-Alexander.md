@@ -1,6 +1,6 @@
 # Entscheidungen – EnergyTwin
 
-**Stand:** 2026-11-09 · **Zusammengeführt durch:** Alexander Lux mit Codex
+**Stand:** 2026-12-12 · **Zusammengeführt durch:** Alexander Lux mit Codex; LB05-Entwurf ergänzt
 
 Diese Sammlung verdichtet die bisherigen lokalen ADRs. Nummern, Entscheidungsgründe und relevante Folgen bleiben erhalten; Gesprächsrunden und Wiederholungen sind zusammengeführt. Die Projekt-READMEs bleiben maßgeblich für aktuelle Bedienung, Formeln und Schnittstellen. Ein damaliger Beschluss ist kein Ausführungsnachweis.
 
@@ -24,6 +24,7 @@ Auf ausdrücklichen Wunsch ist diese Sammlung versionierbar. Alle 15 vollständi
 | [0013](#adr-0013) | Wetter-MQTT und Klimaprofile | Bestätigt; datierter Umsetzungsnachweis |
 | [0014](#adr-0014) | GetStatus-Skill | Verworfen zugunsten 0015 |
 | [0015](#adr-0015) | Let's Document | Bestätigt; datierter Erstellungsnachweis |
+| [0016](#adr-0016) | LB05: PV und Wetter historisieren | Fachlich bestätigt; gemeinsamer Vertrag noch abzustimmen |
 
 <a id="adr-0001"></a>
 ## ADR-0001: Wettertransport per HTTP
@@ -211,3 +212,16 @@ $lets-document Prüfe alle READMEs in diesem Repository
 ```
 
 **Nachweisgrenze:** Der [Nachweis vom 2026-11-08](nachweise/2026-11-08-lets-document/README.md) beschreibt formale Prüfung, drei identische installierte Dateien, einen begrenzten PV-README-Aufruf und einen isolierten Dokumentationsdurchgang. Tests, Simulatoren und Dienste wurden dabei nicht gestartet; ein damals vorgeschriebener Build wurde separat ausgeführt. Das ist kein neuer Prüfbericht dieser Zusammenführung.
+
+<a id="adr-0016"></a>
+## ADR-0016: LB05 – PV und Wetter historisieren
+
+**Beschluss:** Für Alexanders Komponenten fachlich bestätigt am 2026-12-12. Gemeinsame Schnittstelle noch mit dem Team abzustimmen; keine Implementierung oder Verifikation.
+
+- Ein eigenständiger .NET-10-Dienst konsumiert den vorhandenen MQTT-Strom parallel zum Viewer. Die virtuelle Messzeit bleibt unverändert. `masterSession` und `runId` trennen wiederholte Simulationen; `pvSessionId` trennt PV-Prozessabschnitte, ohne andere Geräte oder Wetter neu zu starten. Eine Zuordnung aus dem zuletzt beobachteten Master-Status wurde verworfen, weil dieser einem Gerätestand zeitlich voraus sein kann.
+- Neue Metadaten zunächst rückwärtskompatibel ergänzen. Sie dürfen später in einem weiterentwickelten und gemeinsam migrierten Vertrag zu Pflichtfeldern werden. Messungen mit unsicherer Laufzuordnung auslassen statt falsch ablegen. Die genaue Umsetzung und der Mischbetrieb sind mit dem Team zu prüfen.
+- Ein Measurement je Gerätetyp hält zusammengehörige Messwerte für die Ursachenanalyse zusammen; Wetter ist eine separate Standortreihe. Änderungen in der Pause sind Ereignisse, keine zusätzlichen physikalischen Messpunkte. Dadurch verfälschen sie weder Stundenaggregate noch Energieauswertungen.
+- `Live-Sim-Data` behält Rohdaten ohne automatische Löschfrist. InfluxDB verdichtet zusätzlich, ohne zu löschen. Ein verlustfreies separates Archiv und automatische Rohdatenlöschung gehören nicht zu LB05. Eine Frist relativ zur aktuellen realen Zeit könnte virtuelle Messpunkte schon beim Schreiben als abgelaufen behandeln.
+- Betriebsdiagnose bleibt auch beim Datenbankausfall lesbar. Die lokale Web-API ist ein Zusatz nach dem Pflichtnachweis; sie ist lesend, teilt die Abfragelogik mit dem Leitstand und exportiert immer nur einen ausgewählten Lauf.
+
+Messwertauswahl, offene technische Details und Abnahmeschritte stehen im [Zeitreihenvertrag LB05](../contracts/Zeitreihenvertrag-LB05.md).

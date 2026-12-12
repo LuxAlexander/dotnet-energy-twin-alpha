@@ -43,6 +43,13 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 | Eigener Skill `probelauf` | Dominik Zach | [`skills/probelauf/README.md`](skills/probelauf/README.md), [Anwendungsnachweis](docs/nachweise/2026-11-08-probelauf-skill/README.md) |
 | Eigener Skill `doku-sync` | Dominik Zach | [`skills/doku-sync/README.md`](skills/doku-sync/README.md) |
 
+## LB05: Zeitreihen-Pilot
+
+[`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker für den Wetterpilot.
+Der [isolierte Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den Weg Wetter → RabbitMQ → InfluxDB.
+Die gemeinsame Geräte-Schnittstelle und der Pflichtnachweis für alle vier Feldgeräte bleiben offen.
+[Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md) und [Teamabstimmung](docs/planing/LB05-Teamabstimmung.md) beschreiben den Ausbau.
+
 ## LB03 starten
 
 Zusätzliche lokale Weboberfläche: [EnergyTwin.Web](src/EnergyTwin.Web/README.md).
