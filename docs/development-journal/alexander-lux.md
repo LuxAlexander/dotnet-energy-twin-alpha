@@ -168,3 +168,11 @@ Optionale Tags bei Relevanz:
 - **Artefact:** Leitstand, MQTT-Nachrichtenseite, Prozessmanager, `PowerFlow.razor`, Netzverlauf, Darstellungseinstellungen und Web-README. InfluxDB-Zugang nur in der lokalen, ignorierten Docker-Konfiguration.
 - **Test:** Isolierte Solution-Builds mit 0 Fehlern und 0 Warnungen. Ansichten mit echtem MQTT-Verkehr in Edge bei breitem und schmalem Layout gerendert. Farbspeicherung per JavaScript-Probe sowie Compose-Konfiguration und Stopp-Trockenlauf geprüft.
 - **Comment:** Laufende Anlage nicht neu gestartet oder gestoppt. Interaktiver Gesamtstart und -stopp sowie InfluxDB-Ersteinrichtung nicht geprüft. Docker-Gerätenamen unverändert. Energiefluss und Netzverlauf zeigen berechnete Leistungen; der Verlauf bleibt im Arbeitsspeicher.
+
+## 2026-12-12 – LB05: Wetterpilot, PV-Laufenergie und Wetterexport
+
+- **Done:** MQTT-Worker mit wiederverwendbarem InfluxDB-Schreibadapter aufgebaut. PV-Abschnittsenergie und Prozesskennung ergänzt und die PV-Historisierung im Pilot erprobt. Lesenden NDJSON-Wetterexport je Simulationslauf umgesetzt.
+- **KI:** Hermes Agent (`gpt-6.2-sol`) für Entwurf, Umsetzung und Prüfungen; lokaler Subagent (`qwen3.5:9b`) für PV-Zählerentwurf und Review.
+- **Artefact:** `src/TelemetryPersistence/`, PV-Simulator, Wetterexport im Leitstand und [LB05-Nachweise](../verification/lb05-weather-pilot/README.md).
+- **Test:** Solution-Build ohne Fehler oder Warnungen. Wetter und PV bis InfluxDB geprüft, einschließlich Master- und PV-Neustarts. Wiederzustellung nach abgelehntem Schreiben und manuellem Worker-Neustart sowie Datenhalt nach InfluxDB-Neustart bestätigt. Wetterexport gegen den gespeicherten Punkt abgeglichen. Keine Unit-Tests ausgeführt.
+- **Comment:** Nur im Testbucket geprüft. Gesamtlauf mit allen vier Pflichtgeräten und automatische Wiederholung bei Schreibfehlern blieben offen.

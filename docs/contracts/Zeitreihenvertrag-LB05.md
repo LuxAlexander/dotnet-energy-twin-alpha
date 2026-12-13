@@ -1,6 +1,6 @@
 # Zeitreihenvertrag LB05 – PV und Wetter
 
-**Status:** abgestimmt am 2026-12-13. Das Team hat die Fragen 22–24 der [Teamabstimmung](../planing/LB05-Teamabstimmung.md) und die Registerbelegung unter [Teamentscheidungen](#teamentscheidungen-vom-2026-12-13) angenommen. Noch nicht implementiert oder geprüft.
+**Status:** Gemeinsame Schnittstelle am 2026-12-13 abgestimmt. PV und DC-Ladesäule sind über sie im Testbucket geprüft. Batterie, Kühlhaus und Produktivbetrieb bleiben offen.
 
 ## Teamentscheidungen vom 2026-12-13
 
@@ -12,7 +12,7 @@
 
 ### Registererweiterung für die Laufkennung
 
-Die Erweiterung schließt an den bisherigen Bereich an; die Adressen 0–49 bleiben unverändert.
+Die gemeinsame Erweiterung schließt an den bisherigen Bereich an; bereits belegte Adressen bleiben unverändert.
 
 | Adresse | Name | Typ | Zugriff |
 |---|---|---|---|
@@ -28,13 +28,13 @@ Die Erweiterung schließt an den bisherigen Bereich an; die Adressen 0–49 blei
 
 Ein Gerät ohne gültige Werte in 50–59 gilt als Altgerät: live sichtbar, ohne LB05-Historisierung. Abnahme: Master A, Lauf 1 → Master B, Lauf 1, während das Gateway weiterliest; kein Wert aus A landet in B.
 
-**Umsetzung (2026-12-13):** Bei der Umsetzung zeigte sich, dass die Zähler allein nicht genügen. Das Gateway liest 58 und 59 erst nach den Daten, ein Schreibvorgang, der vollständig während der Lesung abläuft, bliebe unentdeckt. Deshalb schreibt `ModbusDeviceServer` jeden Stand zusätzlich unter der internen Sperre, unter der EasyModbus eine Leseanfrage beantwortet. Damit ist jede Lesung von 0–59 vollständig; die Zähler bleiben als Kontrolle und für Geräte ohne diese Zusage. Der Zähler wächst bei jeder Änderung des Registerinhalts, auch bei gleicher Modellzeit. Die Guid steht in Textreihenfolge in 50–57, je Register das höherwertige Byte zuerst. Das Gateway übernimmt die Kennung als optionale Felder `masterSession` und `messageId` ([Nachrichtenvertrag §3](Nachrichtenvertrag-LB03.md#3-messwertnachricht)). Laufkennung liefert bisher nur die DC-Ladesäule; PV, Batterie und Kühlhaus brauchen je eine Zeile in ihrer Modbus-Anbindung.
+**Umsetzung (2026-12-13):** Bei der Umsetzung zeigte sich, dass die Zähler allein nicht genügen. Das Gateway liest 58 und 59 erst nach den Daten, ein Schreibvorgang, der vollständig während der Lesung abläuft, bliebe unentdeckt. Deshalb schreibt `ModbusDeviceServer` jeden Stand zusätzlich unter der internen Sperre, unter der EasyModbus eine Leseanfrage beantwortet. Damit ist jede Lesung von 0–59 vollständig; die Zähler bleiben als Kontrolle und für Geräte ohne diese Zusage. Der Zähler wächst bei jeder Änderung des Registerinhalts, auch bei gleicher Modellzeit. Die Guid steht in Textreihenfolge in 50–57, je Register das höherwertige Byte zuerst. Das Gateway übernimmt die Kennung als optionale Felder `masterSession` und `messageId` ([Nachrichtenvertrag §3](Nachrichtenvertrag-LB03.md#3-messwertnachricht)). PV und DC-Ladesäule liefern die Laufkennung; Batterie und Kühlhaus folgen.
 
 ## Bestätigte Anforderungen und Entscheidungen
 
 - **PV-Historie:** Ertrag je Tag und Lauf abfragen und erklären können, warum die Anlage trotz Einstrahlung wenig oder nicht einspeist. Quelle ist der bestehende Datenweg PV → Modbus → Gateway → RabbitMQ. Maßgeblich sind [PV-Registerplan](../../src/Devices/PvSimulator/README.md#modbus-registerplan) und [Gerätenachrichtenvertrag](Nachrichtenvertrag-LB03.md).
 - **Wetterhistorie:** Im selben Umsetzungsschritt ergänzen, obwohl sie laut Aufgabenblatt optional ist. Eigene Messreihe nach Standort aus dem vorhandenen [Wetter-MQTT-Strom](Wetter-Nachrichtenvertrag-LB03.md). Sie beschreibt das vom Wetterdienst veröffentlichte Wetter, nicht den Übernahmezeitpunkt in der PV. Die an der PV beobachtete Einstrahlung bleibt deshalb in der PV-Historie.
-- **Lauf:** `masterSession` und `runId` identifizieren gemeinsam einen Simulationslauf. Läufe mit gleichem virtuellem Zeitraum bleiben getrennt abfragbar und werden nicht überschrieben. `runId` allein genügt nicht, da ein neuer Masterprozess wieder bei Lauf 1 beginnt. Wetter liefert bereits beide Werte, das Geräte-Gateway noch nicht. Die gemeinsame Modbus-Erweiterung ist abgestimmt und in `Devices.Common` und im Gateway umgesetzt (Adressen 50–59, siehe [Registererweiterung](#registererweiterung-für-die-laufkennung)); von den Geräten liefert bisher nur die DC-Ladesäule die Sitzung.
+- **Lauf:** `masterSession` und `runId` identifizieren gemeinsam einen Simulationslauf. Läufe mit gleichem virtuellem Zeitraum bleiben getrennt abfragbar und werden nicht überschrieben. `runId` allein genügt nicht, da ein neuer Masterprozess wieder bei Lauf 1 beginnt. Wetter liefert beide Werte direkt; PV und Ladesäule liefern sie über das Geräte-Gateway aus dem [Modbus-Stand](#registererweiterung-für-die-laufkennung).
 - **Konsistenz beim Laufwechsel:** Die Laufkennung gehört zum berechneten Gerätestand, nicht zu einem separat beobachteten Master-Status. Ist eine Lesung beim Übergang nicht eindeutig, liest das Gateway erneut. Bleibt die Zuordnung unklar, wird die Messung nicht historisiert; die entstehende Lücke wird kenntlich gemacht. Die Konsistenzprüfung mit Stand-Zähler in den Registern 58 und 59 ist unter [Registererweiterung](#registererweiterung-für-die-laufkennung) festgelegt.
 - **Kompatible Einführung und spätere Standardfelder:** Abgestimmt ist eine additive Erweiterung: bisherige Modbus-Adressen und MQTT-Topics bleiben erhalten; `masterSession` und eine stabile Nachrichtenkennung sind zunächst optionale Metadaten in `schemaVersion: 1`. Ein Altgerät bleibt live sichtbar, seine Daten ohne eindeutige Laufkennung werden jedoch nicht historisiert. Die Metadaten können später zu Pflichtfeldern des gemeinsamen Standardvertrags werden. Dafür die Vertragsversion explizit weiterentwickeln, Viewer und weitere Empfänger mitmigrieren und den Mischbetrieb prüfen; keine neuen Pflichtfelder stillschweigend in Version 1 einführen.
 - **PV-Laufenergie:** Die PV liefert einen eigenen Energiezähler in kWh. Ein neuer Master-Lauf oder PV-Prozess startet einen neuen Zählerabschnitt. Die Kennung `pvSessionId` unterscheidet PV-Prozesse; ein PV-Neustart beendet nur den alten PV-Abschnitt, nicht den gemeinsamen Master-Lauf. Die Summe der letzten gültigen Zählerstände je Abschnitt ergibt die belegte Energie des Laufs. Fehlt etwa der Schlussstand nach einem Absturz, wird die Abdeckung als möglicherweise unvollständig ausgewiesen. Der bestehende Gesamtzähler behält seine Bedeutung.
@@ -62,6 +62,12 @@ Ein Gerät ohne gültige Werte in 50–59 gilt als Altgerät: live sichtbar, ohn
 | DC-Ladesäule | Warum wurde langsamer geladen als möglich oder ein Fahrzeug abgewiesen? | `leistungsgrenze_der_saeule` (kW), je Ladepunkt `punkt_n_zustand`, `punkt_n_leistung` (kW), `punkt_n_soc` (%), `punkt_n_temperatur` (°C), dazu `warteschlange`, `abgewiesene_fahrzeuge` (Fahrzeuge), `betriebszustand` und `fehlercode` (Codes ohne Einheit) |
 
 Tempo und Modbus-Schreibdiagnose gehören nicht zur PV-Verlaufsauswahl; Wind, Niederschlag, Bewölkung und Sonnenhöhe nicht zur ersten Wetterauswahl. Geräte-ID, Simulationszeit, Sequenz und Qualität gehören unabhängig von der Messwertauswahl zum Geräteschema.
+
+### InfluxDB-Abbildung PV
+
+`PvFieldMap` verwendet denselben `DeviceMessageMapper` wie die Ladesäule. Die bisher freien PV-spezifischen Holding Registers 39–40 enthalten `abschnittsenergie` (Float32, kWh), 41–48 die `pvSessionId`. Der alternative FC04-Pilot ist nicht Teil dieser Umsetzung. Im Measurement `pv` bilden `device_id`, `master_session`, `run_id`, `pv_session` und der virtuelle UTC-Zeitstempel die Punktidentität. Codes und `seq` sind Integer, Energie, Leistung und übrige Messwerte Floats; `message_id`, `quality` und `quality_reason` sind Text. Die Feldliste oben legt die Einheiten fest. Der Worker speichert je Prozessabschnitt nur neue Modellzeit. Ein neuer Prozess im selben Lauf darf bei gleicher Modellzeit einen neuen Abschnitt beginnen; eine reine Sollwertänderung in der Pause erzeugt dagegen keinen weiteren Messpunkt.
+
+Der [PV-Nachweis](../verification/lb05-weather-pilot/README.md#pv-über-modbus-gateway-und-rabbitmq) liest aus einem Testbucket. Der [lesende Wetterexport](../../src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) bleibt davon unabhängig und bietet keinen eigenen Ereignisstrom.
 
 ### Feldliste DC-Ladesäule
 

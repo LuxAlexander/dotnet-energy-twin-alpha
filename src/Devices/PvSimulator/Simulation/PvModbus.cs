@@ -17,6 +17,7 @@ public sealed class PvModbus : IDisposable
     private readonly DeviceTimeSource _time;
     private readonly Action<string> _report;
     private readonly ModbusDeviceServer _server;
+    private readonly ushort[] _processSessionRegisters = RegisterCodec.EncodeGuid(SimulationEngine.PvSessionId);
 
     public PvModbus(PvSystem pv, PvFaultModel faults, DeviceTimeSource time, ModbusOptions options, string deviceId, Action<string> report)
     {
@@ -63,7 +64,7 @@ public sealed class PvModbus : IDisposable
     }
 
     /// <summary>Veröffentlicht den zuletzt berechneten Zustand; auch in der Pause aufrufen.</summary>
-    public void Publish(DateTime? modelTime, int runId)
+    public void Publish(DateTime? modelTime, int runId, Guid? modelMasterSession = null)
     {
         var state = !_pv.IsEnabled ? OperatingState.Off
             : _pv.HasFault ? OperatingState.Fault
@@ -71,7 +72,10 @@ public sealed class PvModbus : IDisposable
             : OperatingState.Standby;
 
         // Erzeuger: Wirkleistung negativ (Abgabe), Energie = erzeugte Energie
-        var header = new HeaderValues(state, (ushort)_pv.ActiveFault, 0.0 - _pv.PowerKw, _pv.TotalEnergyKwh, _pv.IsEnabled, modelTime, runId);
+        // Während eines Übergangs gehört der alte Modellstand nicht zum aktuellen Uhrenstatus.
+        var session = !_time.IsStandalone && _time.MasterSession == modelMasterSession && _time.Clock.RunId == runId
+            ? modelMasterSession : null;
+        var header = new HeaderValues(state, (ushort)_pv.ActiveFault, 0.0 - _pv.PowerKw, _pv.TotalEnergyKwh, _pv.IsEnabled, modelTime, runId, session);
 
         _server.Publish(header, _time, w =>
         {
@@ -85,6 +89,9 @@ public sealed class PvModbus : IDisposable
             w.SetFloat(Aging, _pv.AgingLossPercent);
             w.SetUInt16(Weather, (int)_pv.Weather);
             w.SetFloat(PeakPower, _pv.PeakPowerKw);
+            w.SetFloat(SegmentEnergy, _pv.SegmentEnergyKwh);
+            for (int i = 0; i < _processSessionRegisters.Length; i += 2)
+                w.SetUInt32(ProcessSession + i, RegisterCodec.DecodeUInt32(_processSessionRegisters[i], _processSessionRegisters[i + 1]));
         });
     }
 

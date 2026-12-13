@@ -81,6 +81,30 @@ Qualität und Offline-/Dekodierstatus bleiben sichtbar. Wetterwerte werden mit S
 und Lauf des Dienststatus abgeglichen. Gespeicherte Pausenstände sind keine Prozess-Lebendbestätigung.
 PV-Befehle verwenden den lokalen Steuerzugang. Master-Befehle werden wie unten beschrieben gesendet. Befehle werden nicht für spätere Neuversuche gepuffert.
 
+## Wetterexport (LB05-Pilot)
+
+Der Leitstand kann bereits gespeicherte Wetterpunkte eines einzelnen Simulationslaufs als NDJSON herunterladen: eine JSON-Zeile je Punkt. Der Export liest nur aus einem lokalen InfluxDB-Testbucket. In InfluxDB dafür ein separates Token mit **reinem Lesezugriff auf diesen Bucket** anlegen. Den Leitstand aus dem Repository-Hauptordner in PowerShell 7 starten:
+
+```powershell
+$env:ENERGYTWIN_WEATHER_EXPORT_TOKEN = Read-Host -MaskInput 'InfluxDB-Lesetoken'
+dotnet run --project src/EnergyTwin.Web -- --WeatherExport:Organization <organisation> --WeatherExport:Bucket <testbucket>
+Remove-Item Env:ENERGYTWIN_WEATHER_EXPORT_TOKEN
+```
+
+`WeatherExport:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. `Live-Sim-Data` und das Schreibtoken des Workers werden nicht verwendet. Das Lesetoken bleibt serverseitig.
+
+`GET /api/v1/simulations/{simulationId}/weather/export` nutzt als `simulationId` die Master-Sitzung aus der Wetter-MQTT-Nachricht als UUID ohne Bindestriche und die positive Laufnummer, getrennt durch einen Doppelpunkt: `<masterSession:N>:<runId>`. Ohne Parameter werden alle gespeicherten Wetterpunkte dieses Laufs ausgegeben. Optionale Filter:
+
+| Parameter | Bedeutung |
+|---|---|
+| `location` | Standortkennung, z. B. `salzburg` |
+| `from` | Inklusive Untergrenze der virtuellen Veröffentlichungszeit, z. B. `2020-03-20T12:00:00Z` |
+| `to` | Exklusive Obergrenze derselben Zeit; bis zu neun Nachkommastellen zulässig |
+
+Zeilen enthalten u. a. `simTimeUtc` (Zeit der Veröffentlichung im Modell), `modelTimeUtc` (Beginn der Wetter-Modellstunde), `temperatureC` (°C), `irradiationWm2` (W/m²), `mode`, `condition` und `messageId`. Kein Treffer ergibt `200` mit leerer Datei; ungültige Filter `400`, fehlende Konfiguration `503`, ein Lesefehler vor Ausgabebeginn `502` bzw. `504` bei Zeitüberschreitung. Ein unterbrochener Download gilt nicht als vollständig; das Zeitlimit beträgt zwei Minuten. Separate Änderungsereignisse, PV-Export und Swagger gehören nicht zu diesem Pilot.
+
+[Reproduzierbarer Integrationsnachweis](../../docs/verification/lb05-weather-pilot/README.md#wetterexport-im-leitstand)
+
 ## Live-Verläufe und gerätespezifische Live-Ansichten
 
 Die Ansichten unter `/module/{Id}` zeigen Live-Kennzahlen, dekodierte Register unter „Register“ und je Gerät

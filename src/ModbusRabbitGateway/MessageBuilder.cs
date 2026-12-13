@@ -65,7 +65,9 @@ public static class MessageBuilder
 
     /// <summary>Register des Plans, die als Messwert in die Nachricht kommen, nach Adresse.</summary>
     public static IEnumerable<RegisterDefinition> MeasuredRegisters(RegisterPlan plan) =>
-        plan.Definitions.Where(d => !NotMeasurements.Contains(d.Address));
+        plan.Definitions.Where(d => !NotMeasurements.Contains(d.Address) &&
+            (plan.DeviceType != DeviceType.PvPlant || d.Address < PvRegisters.ProcessSession ||
+                d.Address >= PvRegisters.ProcessSession + PvRegisters.ProcessSessionRegisterCount));
 
     public static BuildResult Build(DeviceEndpoint device, ReadOnlySpan<ushort> registers, DateTimeOffset polledAt,
         DeviceTracker tracker, QualitySettings settings)
@@ -93,9 +95,18 @@ public static class MessageBuilder
         double speed = RegisterCodec.DecodeFloat32(registers[CommonRegisters.Speed], registers[CommonRegisters.Speed + 1]);
 
         var masterSession = MasterSession(registers);
+        Guid? pvSession = null;
+        if (type == DeviceType.PvPlant && IsConsistent(registers))
+        {
+            var process = RegisterCodec.DecodeGuid(registers.Slice(PvRegisters.ProcessSession, PvRegisters.ProcessSessionRegisterCount));
+            if (process != Guid.Empty)
+                pvSession = process;
+        }
         string? messageId = masterSession is { } session
-            ? $"{device.DeviceId}:{session:N}:{runId}:{epoch}:{registers[CommonRegisters.StateCounterBegin]}"
+            ? FormattableString.Invariant($"{device.DeviceId}:{session:N}:{runId}:{epoch}:{registers[CommonRegisters.StateCounterBegin]}")
             : null;
+        if (messageId is not null && pvSession is { } pv)
+            messageId += $":{pv:N}";
 
         bool changed = tracker.LastSeq != seq || tracker.LastRunId != runId || tracker.LastMasterSession != masterSession;
         if (changed)
@@ -105,6 +116,9 @@ public static class MessageBuilder
         bool allFinite = true;
         foreach (var definition in MeasuredRegisters(plan))
         {
+            // Ein Altgerät meldet in den unbenutzten Registern 0, aber keine gemessenen 0 kWh.
+            if (type == DeviceType.PvPlant && definition.Address == PvRegisters.SegmentEnergy && pvSession is null)
+                continue;
             double value = RegisterCodec.Decode(definition, registers.Slice(definition.Address, definition.Count));
             if (!double.IsFinite(value))
             {
@@ -114,7 +128,7 @@ public static class MessageBuilder
             }
 
             if (definition.Type == RegisterType.Float32)
-                value = Math.Round(value, 3);
+                value = Math.Round(value, type == DeviceType.PvPlant && definition.Address == PvRegisters.SegmentEnergy ? 4 : 3);
             measurements.Add(new Measurement(MeasurementKeys.From(definition.Name), definition.Name, definition.Address, value,
                 definition.Unit, definition.LabelFor(value)));
         }
@@ -132,7 +146,7 @@ public static class MessageBuilder
 
         return new BuildResult(new MeasurementMessage(
             Contract.SchemaVersion, device.DeviceId, type.ToString(), simTime, epoch, runId, seq, tracker.PublishSeq,
-            Contract.FormatUtc(polledAt), quality, reason, measurements, masterSession, messageId), null);
+            Contract.FormatUtc(polledAt), quality, reason, measurements, masterSession, messageId, pvSession), null);
     }
 
     /// <summary>Qualitätsstatus nach Vertrag §3.1, schwerster Grund zuerst.</summary>

@@ -4,6 +4,8 @@
 
 Die Reihenfolge folgt den Abhängigkeiten. Alles setzt auf [`src/TelemetryPersistence`](../../src/TelemetryPersistence/README.md) auf, es gibt keinen zweiten Schreibpfad. Wer welchen Teil übernimmt, bleibt offen und wird im Team festgelegt.
 
+**PV-Integration:** Die PV-Punkte aus Phase 1–3 (gemeinsame Laufkennung, Abschnittsenergie über Modbus und `IDeviceFieldMap`) sind umgesetzt. Der [isolierte Ende-zu-Ende-Nachweis](../verification/lb05-weather-pilot/README.md#pv-über-modbus-gateway-und-rabbitmq) deckt den PV-Teil von Phase 5 ab, nicht den Gesamtlauf. Der optionale Wetterexport ist separat geprüft.
+
 ## Phase 0: Offene Entscheidungen klären (blockiert alles)
 
 **Stand 2026-12-13:** Die Fragen 22–24 und die Registerbelegung 50–59 sind entschieden und im [Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md#teamentscheidungen-vom-2026-12-13) eingetragen; der Vertrag ist abgestimmt. Offen ist nur noch die Frist im Moodle-Kurs.
@@ -17,7 +19,7 @@ Die Reihenfolge folgt den Abhängigkeiten. Alles setzt auf [`src/TelemetryPersis
 
 ## Phase 1: Gemeinsame Schnittstelle
 
-**Stand 2026-12-13:** Punkte 1–4 umgesetzt. Register 50–59 in `Modbus.Contracts`, Schreiben unter der Lesesperre der Bibliothek in `Devices.Common`, Ladesäule bindet die Sitzung an den Modellstand, Gateway mit erneutem Lesen und den optionalen Feldern `masterSession` und `messageId`. Tests ergänzt und am 2026-12-13 grün (Devices.Common, Gateway, Diagnose-Client, Feldgeräte). Offen: PV, Batterie und Kühlhaus übergeben ihre Sitzung noch nicht an `HeaderValues`; das erledigen die Verantwortlichen in ihren Geräten.
+**Stand 2026-12-13:** Punkte 1–4 umgesetzt. Register 50–59 in `Modbus.Contracts`, Schreiben unter der Lesesperre der Bibliothek in `Devices.Common`, PV und Ladesäule binden die Sitzung an den Modellstand. Gateway mit erneutem Lesen und den optionalen Feldern `masterSession` und `messageId`. Offen: Batterie und Kühlhaus übergeben ihre Sitzung noch nicht an `HeaderValues`.
 
 1. `masterSession` und `runId` in die Modbus-Register aufnehmen. Die Adressen 0–49 bleiben unverändert.
 2. Konsistenzprüfung beim Laufwechsel einbauen: erneut lesen, danach eine Lücke kenntlich machen.
@@ -26,7 +28,7 @@ Die Reihenfolge folgt den Abhängigkeiten. Alles setzt auf [`src/TelemetryPersis
 
 ## Phase 2: Feldlisten für die vier Pflichtgeräte (parallel zu Phase 1)
 
-**Stand 2026-12-13:** Feldliste der DC-Ladesäule mit Zählerbedeutung im [Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule). PV steht schon im Vertrag. Offen: Batterie und Kühlhaus (Dominik), PV-Abschnittszähler über Modbus (Alexander).
+**Stand 2026-12-13:** Feldlisten für DC-Ladesäule und PV im [Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md#messwertauswahl). Der PV-Abschnittszähler steht in Register 39–40. Offen: Batterie und Kühlhaus (Dominik).
 
 - Für PV, Batterie, Ladesäule und Kühlhaus je eine Feldliste mit Begründung, Einheiten und Zählerbedeutung festlegen. Die PV-Liste steht schon im Vertrag.
 - Die Registerpläne in den Geräte-READMEs sind die Quelle. Es werden nicht alle Register gespeichert.
@@ -34,7 +36,7 @@ Die Reihenfolge folgt den Abhängigkeiten. Alles setzt auf [`src/TelemetryPersis
 
 ## Phase 3: Persistenz ausbauen
 
-**Stand 2026-12-13:** Gemeinsamer `DeviceMessageMapper` mit den Qualitätsregeln aus Punkt 1 und `ChargerFieldMap` für die DC-Ladesäule umgesetzt, dazu `tests/TelemetryPersistence.Tests` mit den Ladesäulen-Tests. Offen: Feldzuordnungen PV, Batterie und Kühlhaus (je eine `IDeviceFieldMap`), Diagnose- und Änderungsereignisse, Punkte 2–4 (Schema, Wiederholung, Compose).
+**Stand 2026-12-13:** Gemeinsamer `DeviceMessageMapper` mit den Qualitätsregeln aus Punkt 1 sowie `PvFieldMap` und `ChargerFieldMap` umgesetzt. Offen: Feldzuordnungen für Batterie und Kühlhaus, Diagnose- und Änderungsereignisse, Punkte 2–4 (Schema, Wiederholung, Compose).
 
 1. Geräte-Mapper je Quelle in `TelemetryPersistence` registrieren. Qualitätsregeln aus dem Vertrag umsetzen:
    - Ohne Modellzeit oder Laufkennung kein Punkt.

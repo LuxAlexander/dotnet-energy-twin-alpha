@@ -1,4 +1,5 @@
 using EnergyTwin.Web.Components;
+using EnergyTwin.Web.History;
 using EnergyTwin.Web.Presentation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -33,6 +34,8 @@ builder.Services.AddSingleton<PreviewCatalog>();
 builder.Services.AddSingleton<EnergyTwin.Web.Live.PlantStatus>();
 builder.Services.AddSingleton<EnergyTwin.Web.Live.GridHistory>();
 builder.Services.AddHostedService(services => services.GetRequiredService<EnergyTwin.Web.Live.GridHistory>());
+builder.Services.AddHttpClient<WeatherHistoryReader>(client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())
@@ -41,5 +44,6 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute("/nicht-gefunden", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
 app.MapStaticAssets();
+app.MapWeatherExport();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 await app.RunAsync();

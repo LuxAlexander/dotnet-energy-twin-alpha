@@ -1,7 +1,7 @@
 namespace Modbus.Contracts;
 
 /// <summary>
-/// Gerätespezifische Register der PV-Anlage (Adressen 20–38) und ihr <see cref="RegisterPlan"/>.
+/// Gerätespezifische Register der PV-Anlage (Adressen 20–48) und ihr <see cref="RegisterPlan"/>.
 /// Die Wirkleistung im Kopf ist negativ, solange die Anlage einspeist (Abgabe).
 /// </summary>
 public static class PvRegisters
@@ -16,6 +16,9 @@ public static class PvRegisters
     public const int Aging = 34;                 // Float32
     public const int Weather = 36;               // UInt16
     public const int PeakPower = 37;             // Float32 (37–38)
+    public const int SegmentEnergy = 39;         // Float32 (39–40)
+    public const int ProcessSession = 41;       // UUID (41–48), vier UInt32-Wörter
+    public const int ProcessSessionRegisterCount = 8;
 
     public const double MinPowerLimitPercent = 0;
     public const double MaxPowerLimitPercent = 100;
@@ -39,5 +42,10 @@ public static class PvRegisters
             "0 sonnig, 1 bewölkt, 2 dicht bewölkt, 3 Gewitter, 4 Schnee, 5 Nacht",
             Labels: ["sonnig", "bewölkt", "dicht bewölkt", "Gewitter", "Schnee", "Nacht"]),
         new(PeakPower, "Nennleistung", RegisterType.Float32, RegisterAccess.ReadOnly, "kW", "Konfigurierte Nennleistung (--peak)"),
+        new(SegmentEnergy, "Abschnittsenergie", RegisterType.Float32, RegisterAccess.ReadOnly, "kWh", "Erzeugte Energie seit Beginn des aktuellen Laufs oder PV-Prozesses"),
+        new(ProcessSession, "PV-Sitzung Wort 1", RegisterType.UInt32, RegisterAccess.ReadOnly, "", "UUID des PV-Prozesses, höchstwertiges Wort"),
+        new(ProcessSession + 2, "PV-Sitzung Wort 2", RegisterType.UInt32, RegisterAccess.ReadOnly, "", "UUID des PV-Prozesses"),
+        new(ProcessSession + 4, "PV-Sitzung Wort 3", RegisterType.UInt32, RegisterAccess.ReadOnly, "", "UUID des PV-Prozesses"),
+        new(ProcessSession + 6, "PV-Sitzung Wort 4", RegisterType.UInt32, RegisterAccess.ReadOnly, "", "UUID des PV-Prozesses, niedrigstwertiges Wort"),
     ]);
 }

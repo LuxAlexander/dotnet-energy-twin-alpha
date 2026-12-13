@@ -17,6 +17,7 @@
 34 alterung | Alterung | %
 36 wetter | Wetter
 37 nennleistung | Nennleistung | kW
+39 abschnittsenergie | Abschnittsenergie | kWh
 
 # BatterySimulator (Battery)
  2 betriebszustand | Betriebszustand

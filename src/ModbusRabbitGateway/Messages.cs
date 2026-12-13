@@ -29,7 +29,8 @@ public sealed record MeasurementMessage(
     string QualityReason,
     IReadOnlyList<Measurement> Measurements,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MasterSession = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PvSessionId = null);
 
 /// <param name="Key">Stabiler Schlüssel (<see cref="MeasurementKeys"/>), z. B. für InfluxDB.</param>
 /// <param name="Name">Name aus dem Registerplan.</param>

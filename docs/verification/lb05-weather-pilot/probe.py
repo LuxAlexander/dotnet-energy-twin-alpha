@@ -6,9 +6,11 @@ import json
 import os
 import secrets
 import socket
+import struct
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -18,19 +20,28 @@ parser = argparse.ArgumentParser(description="Isolierter Wetter-Pilot; aus dem R
 parser.add_argument("--log-dir", required=True, type=Path, help="Eigener Ordner für lokale Prüfprotokolle")
 parser.add_argument("--reject-first-write", action="store_true", help="Schreibablehnung und Wiederzustellung nach Worker-Neustart nachweisen")
 parser.add_argument("--restart-influx", action="store_true", help="Punkt nach InfluxDB-Neustart mit demselben Volume lesen")
+parser.add_argument("--pv", action="store_true", help="PV über Modbus und Gateway mit zwei Master-Sitzungen prüfen")
+parser.add_argument("--weather-export", action="store_true", help="Den lesenden Leitstandexport gegen echte Wetterdaten prüfen")
 options = parser.parse_args()
+if options.pv and (options.reject_first_write or options.restart_influx or options.weather_export):
+    parser.error("--pv separat ausführen")
 log_dir = options.log_dir.resolve()
 log_dir.mkdir(parents=True, exist_ok=True)
 WORKER = ROOT / 'src/TelemetryPersistence/bin/Debug/net10.0/TelemetryPersistence.dll'
 MASTER = ROOT / 'src/SimulationMaster/bin/Debug/net10.0/SimulationMaster.dll'
 WEATHER = ROOT / 'src/WeatherSimulator/bin/Debug/net10.0/WeatherSimulator.dll'
+PV = ROOT / 'src/Devices/PvSimulator/bin/Debug/net10.0/PvSimulator.dll'
+GATEWAY = ROOT / 'src/ModbusRabbitGateway/bin/Debug/net10.0/ModbusRabbitGateway.dll'
+WEB = ROOT / 'src/EnergyTwin.Web/bin/Debug/net10.0/EnergyTwin.Web.dll'
 
 def check_artifact(path):
     if not path.is_file():
         raise AssertionError(f'Erwartetes ausführbares Artefakt fehlt: {path.name}')
 
-for artifact in (WORKER, MASTER, WEATHER):
+for artifact in (WORKER, MASTER, *((PV, GATEWAY) if options.pv else (WEATHER,))):
     check_artifact(artifact)
+if options.weather_export:
+    check_artifact(WEB)
 
 suffix = uuid.uuid4().hex[:8]
 broker = f'lb05-mqtt-{suffix}'
@@ -39,6 +50,7 @@ bucket = f'lb05-test-{suffix}'
 password = secrets.token_hex(16)
 token = secrets.token_hex(32)
 rejected_token = secrets.token_hex(32)
+export_tokens = []
 client_id = f'lb05-probe-{suffix}'
 org = 'lb05-probe'
 env = dict(os.environ, RABBITMQ_DEFAULT_USER='probe', RABBITMQ_DEFAULT_PASS=password,
@@ -132,14 +144,166 @@ def exact_utc(value):
     return seconds, fraction.ljust(9, '0')
 
 
-def query(base, sample):
+def query(base, sample, measurement='weather', tag='location', source='salzburg', match_message=True):
     uid = uuid.UUID(sample['masterSession']).hex
     flux = (f'from(bucket: {json.dumps(bucket)}) |> range(start: 2020-03-20T05:00:00Z, stop: 2020-03-23T00:00:00Z) '
-            f'|> filter(fn: (r) => r._measurement == "weather" and r.location == "salzburg" and '
+            f'|> filter(fn: (r) => r._measurement == "{measurement}" and r.{tag} == "{source}" and '
             f'r.master_session == "{uid}" and r.run_id == "{sample["runId"]}") '
             '|> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")')
     raw = http(base + '/api/v2/query?org=' + org, json.dumps({'query': flux, 'dialect': {'annotations': [], 'header': True}}).encode())
-    return [row for row in csv.DictReader(io.StringIO(raw)) if row.get('message_id') == sample['messageId']]
+    return [row for row in csv.DictReader(io.StringIO(raw)) if row.get('message_id') and
+            (not match_message or row['message_id'] == sample['messageId'])]
+
+def weather_export(base, broker_port, sample, row):
+    target_bucket = next(item for item in json.loads(http(base + '/api/v2/buckets?org=' + org))['buckets']
+                         if item['name'] == bucket)
+    permission = {'action': 'read', 'resource': {'type': 'buckets', 'id': target_bucket['id']}}
+    auth = json.loads(http(base + '/api/v2/authorizations', json.dumps({
+        'orgID': target_bucket['orgID'], 'permissions': [permission], 'description': 'Isolierter Wetterexport'}).encode()))
+    export_tokens.append(auth['token'])
+    assert len(auth['permissions']) == 1 and auth['permissions'][0]['action'] == 'read'
+    assert auth['permissions'][0]['resource']['id'] == target_bucket['id']
+
+    def start_web(read_token):
+        port = free_port()
+        process, web_log = spawn(WEB, '--contentRoot', str(ROOT / 'src/EnergyTwin.Web'), '--Web:Port', str(port),
+                                 '--Mqtt:Port', str(broker_port), '--Instances:File', str(log_dir / f'{suffix}-instances.json'),
+                                 '--WeatherExport:Url', base, '--WeatherExport:Organization', org, '--WeatherExport:Bucket', bucket,
+                                 extra={'ENERGYTWIN_WEATHER_EXPORT_TOKEN': read_token, 'ENERGYTWIN_INFLUX_TOKEN': '',
+                                        'ASPNETCORE_ENVIRONMENT': 'Development'})
+        eventually(lambda: 'Now listening on' in web_log.read_text(encoding='utf-8'), seconds=20)
+        return port, process
+
+    web_port, web_process = start_web(auth['token'])
+    sid = f"{uuid.UUID(sample['masterSession']).hex}:{sample['runId']}"
+
+    def get(simulation=sid, expected=200, **filters):
+        url = f'http://127.0.0.1:{web_port}/api/v1/simulations/{simulation}/weather/export?' + urllib.parse.urlencode(filters)
+        try:
+            response = urllib.request.urlopen(url, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            assert response.status == expected, f'Wetterexport: HTTP {response.status}, erwartet {expected}.'
+            if expected != 200:
+                assert response.headers.get_content_type() == 'application/problem+json'
+                return []
+            assert response.headers.get_content_type() == 'application/x-ndjson'
+            assert response.headers.get('Cache-Control') == 'no-store'
+            assert response.headers.get('Content-Disposition', '').startswith('attachment;')
+            return [json.loads(line) for line in response if line.strip()]
+
+    data = get()
+    exported, = [point for point in data if point['messageId'] == sample['messageId']]
+    assert exported['location'] == sample['location'] and exported['runId'] == sample['runId']
+    assert exported['masterSession'] == uuid.UUID(sample['masterSession']).hex
+    assert exact_utc(exported['simTimeUtc']) == exact_utc(row['_time'])
+    assert exact_utc(exported['modelTimeUtc']) == exact_utc(row['model_hour_utc'].replace('+00:00', 'Z'))
+    assert exported['mode'] == row['mode'] and exported['condition'] == row['condition']
+    assert exported['temperatureC'] == float(row['temperature_c']) and exported['irradiationWm2'] == float(row['irradiation_w_m2'])
+    assert exported['seq'] == sample['seq']
+    assert exported in get(location=sample['location'], **{'from': exported['simTimeUtc']})
+    assert exported not in get(to=exported['simTimeUtc'])
+    assert not get(location='anderer-standort')
+    assert not get(simulation=f'{uuid.uuid4().hex}:1')
+    get(simulation='ungueltig', expected=400)
+    get(location='Salzburg', expected=400)
+    get(expected=400, **{'from': '2020-03-20T13:00:00Z', 'to': '2020-03-20T12:00:00Z'})
+    terminate(web_process)
+    web_port, web_process = start_web('')
+    get(expected=503)
+    terminate(web_process)
+    web_port, web_process = start_web(rejected_token)
+    get(expected=502)
+    print('PASS: Wetterexport mit Lesetoken, Lauf- und Standortfilter, exakter UTC-Zeit und exklusiver Obergrenze.')
+    print('PASS: Fehlende Konfiguration und abgelehntes Lesetoken liefern Fehler statt eines leeren Downloads.')
+
+
+def observe_pv(stream, accepts, reason='paused'):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        kind, payload = packet(stream)
+        assert kind & 0xF0 == 0x30
+        length = int.from_bytes(payload[:2], 'big')
+        sample = json.loads(payload[2 + length:])
+        if sample['qualityReason'] == reason:
+            assert sample.get('masterSession'), 'PV-Nachricht enthält keine Master-Sitzung.'
+            assert sample.get('pvSessionId') and sample.get('messageId'), sample
+            if accepts(sample):
+                return sample
+    raise AssertionError(f'Kein eindeutiger PV-Stand mit Status {reason} empfangen.')
+
+def pv_value(sample, key):
+    return next(m for m in sample['measurements'] if m['key'] == key)
+
+def set_pv_limit(port, limit):
+    request = struct.pack('>HHHBBHHBf', 1, 0, 11, 1, 16, 20, 2, 4, limit)
+    with socket.create_connection(('127.0.0.1', port), timeout=3) as client, client.makefile('rb') as reply:
+        client.sendall(request)
+        assert reply.read(12) == struct.pack('>HHHBBHH', 1, 0, 6, 1, 16, 20, 2)
+
+def pv_path(bp, base, master_port):
+    modbus_port = free_port()
+    pv_id = 'PV-71'
+    master_args = ('--port', str(master_port), '--start', '2020-03-20 12:00')
+    old_master, _ = spawn(MASTER, *master_args)
+    csv_dir = log_dir / ('pv-csv-' + suffix)
+    csv_dir.mkdir()
+    gateway_env = csv_dir / 'empty.env'
+    gateway_env.touch(exist_ok=False)
+    pv_args = ('--id', pv_id, '--seed', '41', '--master', f'127.0.0.1:{master_port}', '--weather', 'off',
+               '--modbus-port', str(modbus_port), '--output', str(csv_dir))
+    pv, _ = spawn(PV, *pv_args)
+    with socket.create_connection(('127.0.0.1', bp), timeout=12) as observer, observer.makefile('rb') as stream:
+        send(observer, 0x10, text('MQTT') + b'\x04\xc2\x00\x1e' + text(f'lb05-pv-observer-{suffix}') + text('probe') + text(password))
+        assert packet(stream) == (0x20, b'\x00\x00')
+        send(observer, 0x82, b'\x00\x01' + text(f'energytwin/devices/{pv_id}/measurements') + b'\x00')
+        assert packet(stream)[0] == 0x90
+        spawn(GATEWAY, '--device', f'{pv_id}=127.0.0.1:{modbus_port}', '--broker', f'127.0.0.1:{bp}',
+              '--gateway-id', f'GW-{suffix}', '--interval', '0.5', '--env-file', str(gateway_env))
+        first = observe_pv(stream, lambda _: True)
+        repeat = observe_pv(stream, lambda _: True)
+        assert repeat['messageId'] == first['messageId'] and repeat['publishSeq'] > first['publishSeq']
+        set_pv_limit(modbus_port, 55)
+        changed = observe_pv(stream, lambda sample: pv_value(sample, 'leistungsbegrenzung')['value'] == 55)
+        assert changed['masterSession'] == first['masterSession'] and changed['simTimeEpoch'] == first['simTimeEpoch']
+        assert changed['messageId'] != first['messageId']
+        terminate(old_master)
+        paused_master, _ = spawn(MASTER, *master_args)
+        second = observe_pv(stream, lambda sample: sample['masterSession'] != first['masterSession'])
+        terminate(pv)
+        spawn(PV, *pv_args)
+        restarted_pv = observe_pv(stream, lambda sample: sample['pvSessionId'] != second['pvSessionId'])
+        terminate(paused_master)
+        spawn(MASTER, *master_args, '--speed', '120', '--autostart')
+        generating = observe_pv(stream, lambda sample: sample['masterSession'] != second['masterSession'] and
+                               pv_value(sample, 'abschnittsenergie')['value'] > 0, reason='running')
+    assert first['runId'] == second['runId'] == 1 and first['simTimeEpoch'] == second['simTimeEpoch']
+    assert first['pvSessionId'] == second['pvSessionId'] and first['messageId'] != second['messageId']
+    assert restarted_pv['masterSession'] == second['masterSession'] and restarted_pv['runId'] == second['runId']
+    assert generating['pvSessionId'] == restarted_pv['pvSessionId']
+    for sample in (first, second, restarted_pv, generating):
+        master = uuid.UUID(sample['masterSession']).hex
+        process = uuid.UUID(sample['pvSessionId']).hex
+        assert sample['messageId'].startswith(f"{pv_id}:{master}:{sample['runId']}:{sample['simTimeEpoch']}:")
+        assert sample['messageId'].endswith(f":{process}")
+        rows = eventually(lambda: query(base, sample, 'pv', 'device_id', pv_id), seconds=20)
+        assert len(rows) == 1, rows
+        row = rows[0]
+        power = pv_value(sample, 'wirkleistung')
+        limit = pv_value(sample, 'leistungsbegrenzung')
+        energy = pv_value(sample, 'abschnittsenergie')
+        assert power['unit'] == 'kW' and float(row['wirkleistung']) == power['value']
+        assert float(row['leistungsbegrenzung']) == limit['value']
+        assert energy['unit'] == 'kWh' and float(row['abschnittsenergie']) == energy['value']
+        assert energy['value'] > 0 if sample is generating else energy['value'] == 0
+        assert row['quality'] == 'good' and row['pv_session'] == process
+        assert exact_utc(row['_time']) == exact_utc(sample['simTime'] + 'Z')
+        print(json.dumps({key: row[key] for key in ('device_id', 'master_session', 'run_id', 'pv_session', '_time', 'wirkleistung', 'leistungsbegrenzung', 'abschnittsenergie')}, ensure_ascii=True))
+    for pair in ((first,), (second, restarted_pv)):
+        rows = query(base, pair[0], 'pv', 'device_id', pv_id, match_message=False)
+        assert sorted(row['message_id'] for row in rows) == sorted(sample['messageId'] for sample in pair)
+    print('PASS: Wiederholung, Pause ohne zusätzlichen Messpunkt, Master- und PV-Neustart bei gleicher Modellzeit geprüft.')
 
 try:
     bp = start(broker, 1883, 'rabbitmq:4.4.0-management',
@@ -158,6 +322,9 @@ try:
     probe, worker_log = spawn(WORKER, *worker_args, extra=worker_env)
     eventually(lambda: 'Telemetrie-Abos bereit' in worker_log.read_text(encoding='utf-8'))
     master_port = free_port()
+    if options.pv:
+        pv_path(bp, base, master_port)
+        raise SystemExit(0)
     spawn(MASTER, '--port', str(master_port), '--start', '2020-03-20 12:00', '--speed', '60', '--autostart')
     with socket.create_connection(('127.0.0.1', bp), timeout=12) as observer, observer.makefile('rb') as stream:
         send(observer, 0x10, text('MQTT') + b'\x04\xc2\x00\x1e' + text(f'lb05-observer-{suffix}') + text('probe') + text(password))
@@ -203,6 +370,8 @@ try:
     assert probe.poll() is None
     print(json.dumps({key: row[key] for key in ('location','master_session','run_id','message_id','_time','temperature_c','irradiation_w_m2','mode','condition')}, ensure_ascii=True))
     print('PASS: echte MQTT-Nachricht des Wettersimulators stimmt mit genau einem InfluxDB-Punkt überein.')
+    if options.weather_export:
+        weather_export(base, bp, sample, row)
     if options.reject_first_write:
         print('PASS: Dieselbe Nachricht wurde nach Worker-Neustart ohne laufenden Wettersimulator genau einmal gespeichert.')
     if options.restart_influx:
@@ -219,8 +388,10 @@ try:
         print('PASS: Identischer Messpunkt nach InfluxDB-Neustart mit demselben Datenvolume, ohne schreibenden Worker.')
 except Exception:
     for path in logs:
-        print(f'{path.name}:\n' + path.read_text(encoding='utf-8', errors='replace').replace(password, '[Passwort]')
-              .replace(token, '[Token]').replace(rejected_token, '[Ungültiger Token]')[-2500:])
+        text_log = path.read_text(encoding='utf-8', errors='replace')
+        for secret in (password, token, rejected_token, *export_tokens):
+            text_log = text_log.replace(secret, '[Zugangsdaten]')
+        print(f'{path.name}:\n' + text_log[-2500:])
     raise
 finally:
     for process in reversed(processes):

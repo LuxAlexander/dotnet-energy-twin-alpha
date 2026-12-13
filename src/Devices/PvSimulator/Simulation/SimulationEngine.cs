@@ -124,7 +124,7 @@ public sealed partial class SimulationEngine
 
                 // Modbus läuft auch in der Pause weiter: Befehle umsetzen, Zustand veröffentlichen
                 _modbus?.ProcessCommands();
-                _modbus?.Publish(SimulationTime, RunId);
+                _modbus?.Publish(SimulationTime, RunId, _modelMasterSession);
 
                 var now = DateTime.UtcNow;
                 if (interactive)

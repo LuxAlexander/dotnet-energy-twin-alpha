@@ -374,6 +374,10 @@ Mehrteilige Werte müssen mit **einem** Schreibzugriff (FC16) auf beide Register
 | 34–35 | 40035 | Alterung | Float32 | 2 | % | lesen | – | Ertragsverlust durch Alterung (max. 15 %) |
 | 36 | 40037 | Wetter | UInt16 | 1 |  | lesen | – | 0 sonnig, 1 bewölkt, 2 dicht bewölkt, 3 Gewitter, 4 Schnee, 5 Nacht |
 | 37–38 | 40038 | Nennleistung | Float32 | 2 | kW | lesen | – | Konfigurierte Nennleistung (--peak) |
+| 39–40 | 40040 | Abschnittsenergie | Float32 | 2 | kWh | lesen | – | Erzeugte Energie seit Beginn des aktuellen Laufs oder PV-Prozesses |
+| 41–48 | 40042 | PV-Sitzung | 4 × UInt32 | 8 | – | lesen | – | UUID des PV-Prozesses; Bytes in UUID-Textreihenfolge, höherwertige Wörter zuerst |
+
+Die PV veröffentlicht die Master-Sitzung des berechneten Stands in [Register 50–57](../../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05). Prozesskennung, Abschnittsenergie und Modellzeit liegen im selben FC03-Stand. Bisher belegte Register bleiben gleich.
 
 Besonderheiten der PV-Anlage:
 - **Wirkleistung negativ** = Einspeisung (Vorzeichenregel aller Geräte: positiv = Aufnahme). **Energie** im Kopf = erzeugte Gesamtenergie.
@@ -405,6 +409,6 @@ Besonderheiten der PV-Anlage:
 - Das lokale Auto-Wetter (nur `--weather off` bzw. standalone) ist nur mit `--seed` wiederholbar.
 - Die Wetterabfrage läuft über HTTP ohne Authentifizierung (nur lokales Netz, kein Internet nötig).
 - Die Modultemperatur startet immer bei 12 °C (Einschwingen dauert einige Stunden Modellzeit).
-- Ein Neustart im Master behält Gesamtenergie und Verschmutzung; die Tagesenergie wird bei einem Datumswechsel zurückgesetzt. Der interne LB05-Abschnittszähler startet bei einem Wechsel der Master-Sitzung oder Laufnummer bei null. Seine Ausgabe über Modbus, CSV oder Web bleibt unverändert offen.
+- Ein Neustart im Master behält Gesamtenergie und Verschmutzung; die Tagesenergie wird bei einem Datumswechsel zurückgesetzt. Der LB05-Abschnittszähler startet bei einem Wechsel der Master-Sitzung, der Laufnummer oder des PV-Prozesses bei null. Er steht in Modbus bereit; eine eigene Historienausgabe in CSV oder im Leitstand ist noch offen.
 - Die interaktive Anzeige und die Tasten sind nach dem Umbau nur mit umgeleiteter Ausgabe geprüft, noch nicht in einem echten Terminalfenster.
 - Die versionierte Beispiel-CSV `docs/data/pv-simulation.csv` wird nicht mehr überschrieben (neuer Dateiname je Lauf).

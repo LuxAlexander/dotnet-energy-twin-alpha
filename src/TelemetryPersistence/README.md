@@ -1,6 +1,6 @@
 # TelemetryPersistence – LB05-Wetterpilot
 
-Eigenständig startbarer .NET-10-Dienst. Er empfängt Wettertelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für die DC-Ladesäule gespeichert, weitere Geräte folgen (siehe unten). Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
+Eigenständig startbarer .NET-10-Dienst. Er empfängt Wetter- und Gerätetelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für PV und DC-Ladesäule gespeichert. Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
 
 ## Starten
 
@@ -36,6 +36,7 @@ Remove-Item Env:ENERGYTWIN_INFLUX_TOKEN
 - **Qualitätsregeln:** Ein Punkt entsteht nur mit `masterSession`, `messageId`, `runId > 0` und Modellzeit. `noTime`, `masterLost`, `stale`, `standalone` und Altgeräte ohne Laufkennung ergeben keinen Punkt. Bei `invalidValue` fehlen die betroffenen Felder (Lücke, nie 0), `quality` und `quality_reason` stehen im Punkt. Je Gerät und Lauf wird nur eine neue Modellzeit gespeichert; ein unveränderter Stand und eine Änderung bei gleicher Modellzeit ergeben keinen zweiten Punkt. Diagnose- und Änderungsereignisse sind noch nicht umgesetzt.
 - **Punkt:** Tags `device_id`, `master_session` (GUID ohne Bindestriche), `run_id`. Gemeinsame Fields `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text). Zeitstempel ist `simTimeEpoch` (Modellzeit) in UTC.
 - **DC-Ladesäule:** `ChargerFieldMap` schreibt das Measurement `charger` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule): Leistungen, Energie, Temperaturen und SOC als Float, Zustände, Codes und Fahrzeugzahlen als Integer. Der SOC eines Ladepunkts wird nur bei angestecktem Fahrzeug gespeichert. Schlüssel oder Einheit, die nicht zur Feldliste passen, weisen die Nachricht als ungültig zurück.
+- **PV:** `PvFieldMap` schreibt das Measurement `pv` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#messwertauswahl). `abschnittsenergie` ist ein kumulativer kWh-Zähler je Master-Lauf und PV-Prozess, kein Einzelintervall. Das zusätzliche Tag `pv_session` trennt Prozessabschnitte auch bei identischer Modellzeit. Ohne PV-Prozesskennung wird kein Punkt geschrieben. Änderungen in der Pause bleiben live sichtbar, werden aber ohne den noch offenen Ereignisstrom nicht separat gespeichert.
 - **Weitere Geräte:** je eine Klasse mit `IDeviceFieldMap` und die Lesehilfen `DeviceFields.AddFloat`/`AddInteger` verwenden, dann in `Program.cs` registrieren.
 - **Tests:** [`tests/TelemetryPersistence.Tests`](../../tests/TelemetryPersistence.Tests/README.md).
 

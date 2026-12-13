@@ -60,9 +60,10 @@ JSON, UTF-8, Zahlen mit Punkt (JSON-Standard, unabhängig von der Kultur).
 | `qualityReason` | Text | ja | Grund in Kurzform (§3.1) |
 | `measurements` | Liste | ja | Messwerte (§3.2) |
 | `masterSession` | Text | nein | **LB05, optional:** Master-Sitzung des gelesenen Gerätestands aus Register 50–57 (Guid mit Bindestrichen). Erst zusammen mit `runId` eindeutig über Master-Neustarts hinweg. Fehlt bei Altgeräten (Register 50–57 = 0) und wenn die Stand-Zähler 58/59 auch nach erneutem Lesen ungleich sind |
-| `messageId` | Text | nein | **LB05, optional:** Stabile Kennung des Gerätestands `deviceId:masterSession:runId:simTimeEpoch:Stand-Zähler` (Sitzung ohne Bindestriche). Dieselbe Kennung bei wiederholter Veröffentlichung desselben Stands (z. B. in der Pause); ein geänderter Wert bei gleicher Modellzeit erhält eine neue. Nur zusammen mit `masterSession` |
+| `messageId` | Text | nein | **LB05, optional:** Stabile Kennung des Gerätestands `deviceId:masterSession:runId:simTimeEpoch:Stand-Zähler` (Sitzung ohne Bindestriche). Bei PV mit Prozesskennung folgt zusätzlich `:pvSessionId` ohne Bindestriche. Dieselbe Kennung bei wiederholter Veröffentlichung desselben Stands; ein geänderter Wert bei gleicher Modellzeit erhält eine neue. Nur zusammen mit `masterSession` |
+| `pvSessionId` | Text | nein | **Nur PV:** UUID des PV-Prozesses (mit Bindestrichen), aus Register 41–48 derselben konsistenten Lesung. Der zugehörige Messwert `abschnittsenergie` (Register 39–40, kWh) gehört zu diesem Abschnitt. Bei alten PV-Geräten fehlen beide Angaben |
 
-Die beiden optionalen Felder ändern `schemaVersion` nicht (Teamentscheidung 2026-12-13, Frage 23 im
+Die optionalen Felder ändern `schemaVersion` nicht (Teamentscheidung 2026-12-13, Frage 23 im
 [Zeitreihenvertrag](Zeitreihenvertrag-LB05.md#teamentscheidungen-vom-2026-12-13)). Empfänger, die sie nicht kennen,
 ignorieren sie. Nachrichten ohne `masterSession` werden nicht historisiert.
 

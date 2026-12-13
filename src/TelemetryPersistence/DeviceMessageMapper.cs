@@ -22,6 +22,9 @@ internal interface IDeviceFieldMap
     /// <summary>InfluxDB-Measurement des Gerätetyps.</summary>
     string Measurement { get; }
 
+    /// <summary>Messpunkte dieser Quelle zusätzlich nach PV-Prozessabschnitt trennen.</summary>
+    bool UsesPvSession => false;
+
     /// <summary>
     /// Ausgewählte Felder. Ein fehlender Wert (<c>null</c>) wird ausgelassen, nie als 0 geschrieben.
     /// </summary>
@@ -44,6 +47,7 @@ internal sealed class DeviceMessageMapper : IMessageMapper
 {
     private const string Prefix = "energytwin/devices/";
     private const string Suffix = "/measurements";
+    private const string PvSessionTag = "pv_session";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private static readonly HashSet<string> Qualities = ["good", "uncertain", "bad"];
@@ -91,11 +95,17 @@ internal sealed class DeviceMessageMapper : IMessageMapper
             runId <= 0 || epoch <= 0 || quality == "bad" || NotHistorized.Contains(reason))
             return null;
 
-        if (messageId.Length > 200 || !messageId.StartsWith(
-                FormattableString.Invariant($"{deviceId}:{session:N}:{runId}:{epoch}:"), StringComparison.Ordinal))
-            throw new FormatException("messageId passt nicht zu Gerät, Lauf und Modellzeit.");
+        Guid? process = map.UsesPvSession ? message.PvSessionId : null;
+        if (map.UsesPvSession && (process is null || process == Guid.Empty))
+            return null;
 
-        if (_last.TryGetValue(deviceId, out var last) && last.Session == session && last.RunId == runId && epoch <= last.Epoch)
+        if (messageId.Length > 200 || !messageId.StartsWith(
+                FormattableString.Invariant($"{deviceId}:{session:N}:{runId}:{epoch}:"), StringComparison.Ordinal) ||
+            process is { } pv && !messageId.EndsWith($":{pv:N}", StringComparison.Ordinal))
+            throw new FormatException("messageId passt nicht zu Gerät, Lauf, Modellzeit oder Prozessabschnitt.");
+
+        if (_last.TryGetValue(deviceId, out var last) && last.Session == session && last.RunId == runId &&
+            last.Process == process && epoch <= last.Epoch)
             return null;
 
         var reading = new DeviceReading(deviceId, deviceType, session, runId, epoch, seq, messageId, quality, reason, values);
@@ -108,20 +118,23 @@ internal sealed class DeviceMessageMapper : IMessageMapper
         fields["quality"] = quality;
         fields["quality_reason"] = reason;
 
-        var point = new TelemetryPoint(map.Measurement, DateTimeOffset.FromUnixTimeSeconds(epoch),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["device_id"] = deviceId,
-                ["master_session"] = session.ToString("N"),
-                ["run_id"] = runId.ToString(CultureInfo.InvariantCulture)
-            },
-            fields);
+        var tags = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["device_id"] = deviceId,
+            ["master_session"] = session.ToString("N"),
+            ["run_id"] = runId.ToString(CultureInfo.InvariantCulture)
+        };
+        if (process is { } processSession)
+            tags[PvSessionTag] = processSession.ToString("N");
+
+        var point = new TelemetryPoint(map.Measurement, DateTimeOffset.FromUnixTimeSeconds(epoch), tags, fields);
         return new(point, deviceId, runId);
     }
 
     public void Written(MappedPoint mapped) =>
         _last[mapped.Source] = new(Guid.ParseExact(mapped.Point.Tags["master_session"], "N"), mapped.RunId,
-            mapped.Point.ModelTime.ToUnixTimeSeconds());
+            mapped.Point.ModelTime.ToUnixTimeSeconds(),
+            mapped.Point.Tags.TryGetValue(PvSessionTag, out var process) ? Guid.ParseExact(process, "N") : null);
 
     private static bool IsDeviceId(string value) => value.Length is > 0 and <= 40 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -131,11 +144,11 @@ internal sealed class DeviceMessageMapper : IMessageMapper
 
     private sealed record GatewayMessage(int SchemaVersion, string? DeviceId, string? DeviceType, long? SimTimeEpoch,
         long? RunId, long? Seq, string? Quality, string? QualityReason, Guid? MasterSession, string? MessageId,
-        GatewayMeasurement?[]? Measurements);
+        GatewayMeasurement?[]? Measurements, Guid? PvSessionId);
 
     private sealed record GatewayMeasurement(string? Key, double? Value, string? Unit);
 
-    private sealed record Sample(Guid Session, long RunId, long Epoch);
+    private sealed record Sample(Guid Session, long RunId, long Epoch, Guid? Process);
 }
 
 /// <summary>Lesehilfen für Feldzuordnungen: Schlüssel und Einheit prüfen, fehlende Werte auslassen.</summary>

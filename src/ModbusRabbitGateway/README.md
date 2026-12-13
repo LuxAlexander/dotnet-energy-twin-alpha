@@ -112,6 +112,7 @@ neu; das Gateway versucht es in jedem Intervall, ohne Endlosschleife und ohne Pr
 ## Schnittstellen
 
 - **Gelesen:** Modbus TCP, Holding Registers 0–59 je Gerät (FC03), Registerpläne in den Geräte-READMEs, Laufkennung 50–59 in [Modbus.Contracts](../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05).
+- **PV:** Aus derselben Lesung kommen zusätzlich die Abschnittsenergie (39–40) und die Prozesskennung (41–48). Bei Altgeräten ohne Prozesskennung wird keine Abschnittsenergie behauptet.
 - **Veröffentlicht:** Topics `energytwin/devices/{id}/measurements`, `energytwin/devices/{id}/status`,
   `energytwin/gateway/{id}/status`; Format im [Nachrichtenvertrag](../../docs/Nachrichtenvertrag-LB03.md).
 

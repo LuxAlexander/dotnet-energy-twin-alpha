@@ -48,6 +48,7 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 [`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker. Er liest Wetter- und
 Gerätetelemetrie aus RabbitMQ und schreibt sie nach InfluxDB.
 Der [Wetter-Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den optionalen Weg Wetter → RabbitMQ → InfluxDB.
+Der Leitstand bietet einen [lesenden Wetterexport als NDJSON](src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) je Simulationslauf.
 Der [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) belegt den Pflichtweg Modbus → Gateway → RabbitMQ → InfluxDB
 für die DC-Ladesäule, einschließlich Datenbank-Neustart und ungültiger Nachricht. Der Nachweis für alle vier Feldgeräte bleibt offen.
 Vertrag und Schema: [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md); Stand der Arbeiten: [Umsetzungsplan](docs/planing/LB05-Umsetzungsplan.md).
@@ -55,7 +56,7 @@ Vertrag und Schema: [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md
 | Beitrag LB05 | Verantwortlich | Stand | Dokumentation |
 |---|---|---|---|
 | Worker-Gerüst, InfluxDB-Schreibadapter, Wetter-Zuordnung | Alexander Lux | umgesetzt | [TelemetryPersistence](src/TelemetryPersistence/README.md), [Wetter-Nachweis](docs/verification/lb05-weather-pilot/README.md) |
-| PV-Laufenergie, PV-Zuordnung | Alexander Lux | offen | [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md#messwertauswahl) |
+| PV-Laufenergie, PV-Zuordnung am gemeinsamen Gerätepfad | Alexander Lux | im Testbucket umgesetzt | [PV-Nachweis](docs/verification/lb05-weather-pilot/README.md#pv-über-modbus-gateway-und-rabbitmq) |
 | Laufkennung in Modbus 50–59, Gateway-Felder `masterSession`/`messageId`, gemeinsamer Geräte-Mapper, Feldliste und Zuordnung der DC-Ladesäule | Susanne Lastowicka | umgesetzt und nachgewiesen | [Modbus.Contracts](src/Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05), [Nachrichtenvertrag](docs/contracts/Nachrichtenvertrag-LB03.md), [Feldliste und Schema](docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule), [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) |
 | InfluxDB-Schema, Wiederholung bei Schreibfehlern, Batterie- und Kühlhaus-Zuordnung (Vorschlag der Teamabstimmung) | Dominik Zach | offen | [Teamabstimmung](docs/planing/LB05-Teamabstimmung.md) |
 
