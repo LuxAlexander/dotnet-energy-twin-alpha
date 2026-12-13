@@ -35,7 +35,8 @@ builder.Services.AddSingleton<EnergyTwin.Web.Live.MasterControlClient>();
 builder.Services.AddHostedService<EnergyTwin.Web.Live.MqttReceiver>();
 builder.Services.AddSingleton<PreviewCatalog>();
 builder.Services.AddSingleton<EnergyTwin.Web.Live.PlantStatus>();
-builder.Services.AddSingleton(new StorageOperations(StorageOperations.PathFor(builder.Configuration["Telemetry:OperationsLog"])));
+builder.Services.AddSingleton(new StorageOperations(StorageOperations.PathFor(builder.Configuration["Telemetry:OperationsLog"] ??
+    LiveHistoryConfiguration.StatePath("telemetry-operations.json"))));
 builder.Services.AddSingleton<EnergyTwin.Web.Live.GridHistory>();
 builder.Services.AddHostedService(services => services.GetRequiredService<EnergyTwin.Web.Live.GridHistory>());
 builder.Services.AddHttpClient<WeatherHistoryReader>(client => client.Timeout = Timeout.InfiniteTimeSpan)

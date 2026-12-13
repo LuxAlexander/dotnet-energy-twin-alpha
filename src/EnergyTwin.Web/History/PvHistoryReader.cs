@@ -23,6 +23,7 @@ internal sealed class PvHistoryReader(HttpClient http, IConfiguration config)
 
     private readonly QuerySettings? _settings = QuerySettings.Load(config);
     public bool IsConfigured => _settings is not null;
+    internal bool IsLive => _settings?.Bucket == LiveHistoryConfiguration.Bucket;
 
     public Task<IReadOnlyList<PvHistorySource>> ListAsync(CancellationToken cancellationToken) =>
         ListAsync(DeviceMeasurement.Pv, cancellationToken);
@@ -181,12 +182,13 @@ internal sealed class PvHistoryReader(HttpClient http, IConfiguration config)
     {
         public static QuerySettings? Load(IConfiguration config)
         {
-            var org = config["PvHistory:Organization"];
-            var bucket = config["PvHistory:Bucket"];
-            var token = Environment.GetEnvironmentVariable("ENERGYTWIN_PV_HISTORY_TOKEN");
+            var bucket = config["PvHistory:Bucket"] ?? LiveHistoryConfiguration.Bucket;
+            var live = bucket.Equals(LiveHistoryConfiguration.Bucket, StringComparison.Ordinal);
+            var org = config["PvHistory:Organization"] ?? (live ? LiveHistoryConfiguration.Organization() : null);
+            var token = Environment.GetEnvironmentVariable("ENERGYTWIN_PV_HISTORY_TOKEN") ??
+                (live ? LiveHistoryConfiguration.ReadToken() : null);
             if (string.IsNullOrWhiteSpace(org) || string.IsNullOrWhiteSpace(bucket) || bucket.Length > 100 ||
                 !bucket.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or ' ') ||
-                bucket.Equals("Live-Sim-Data", StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(token) || token.Any(c => c is < '!' or > '~') ||
                 !Uri.TryCreate(config["PvHistory:Url"] ?? "http://127.0.0.1:8086", UriKind.Absolute, out var uri) ||
                 !uri.IsLoopback || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0 ||

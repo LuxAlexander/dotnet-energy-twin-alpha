@@ -19,7 +19,7 @@ public sealed record StartStepResult(string Id, bool Started, string Detail)
 /// und können trotzdem geordnet beendet werden. Programme fremder Anbieter auf belegten Ports bleiben
 /// unberührt.
 /// </summary>
-public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguration configuration, DeviceSessions sessions,
+public sealed partial class ProcessManager(ILogger<ProcessManager> logger, IConfiguration configuration, DeviceSessions sessions,
     PvContainers pvContainers, ColdStoreContainers coldStoreContainers, ChargerContainers chargerContainers)
 {
     private static string? _repoRootCache;
@@ -391,6 +391,7 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
                 if (result is not null) results.Add(result);
             }
         }
+        results.Add(await ChangeInfrastructureAsync("telemetry", "telemetry-persistence", "Telemetriespeicherung", false));
         results.Add(await ChangeInfrastructureAsync("broker", "rabbitmq", "RabbitMQ", false));
         results.Add(await ChangeInfrastructureAsync("influxdb", "influxdb", "InfluxDB", false));
         return results;
@@ -508,6 +509,7 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
     public bool IsBuildingDeviceImage => pvContainers.IsBuildingImage || coldStoreContainers.IsBuildingImage || chargerContainers.IsBuildingImage;
     public bool BrokerReachable => !PortProbe.IsFree(configuration.GetValue("Mqtt:Port", 1883));
     public bool InfluxReachable => !PortProbe.IsFree(8086);
+    public bool TelemetrySubscribed => File.Exists(Path.Combine(_repoRoot, "docker", "telemetry-state", "ready"));
 
     public bool BrokerStarting => Volatile.Read(ref _brokerStarting) > 0;
     private int _brokerStarting;
@@ -522,6 +524,11 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
     public async Task<StartStepResult> StartInfluxAsync() =>
         TrackStart(await ChangeInfrastructureAsync("influxdb", "influxdb", "InfluxDB", true));
 
+    public async Task<StartStepResult> StartTelemetryAsync() => TrackStart(
+        File.Exists(Path.Combine(_repoRoot, "docker", "telemetry-secrets", "write.token"))
+            ? await ChangeInfrastructureAsync("telemetry", "telemetry-persistence", "Telemetriespeicherung", true)
+            : new("telemetry", false, "Telemetriespeicherung nicht gestartet: lokales Schreibtoken fehlt (siehe Docker-README)."));
+
     private async Task<StartStepResult> ChangeInfrastructureAsync(string id, string service, string name, bool start)
     {
         await _actions.WaitAsync();
@@ -532,7 +539,11 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
     private async Task<StartStepResult> RunInfrastructureComposeAsync(string id, string service, string name, bool start)
     {
         var composeDirectory = Path.Combine(_repoRoot, "docker");
-        var (fileName, arguments) = ComposeCommand(start ? $"up --wait --wait-timeout 120 {service}" : $"stop {service}");
+        var liveProfile = service == "telemetry-persistence" ? "--profile live-telemetry " : "";
+        // Der Gesamtstart hat beide Abhängigkeiten bereits separat geprüft.
+        var imageOptions = service == "telemetry-persistence" ? "--no-deps --no-build --pull never " : "";
+        var (fileName, arguments) = ComposeCommand(liveProfile +
+            (start ? $"up {imageOptions}--wait --wait-timeout 120 {service}" : $"stop {service}"));
         if (fileName is null)
             return new(id, false, "Docker wurde nicht gefunden — Docker Desktop installiert und läuft?");
 
@@ -573,7 +584,9 @@ public sealed class ProcessManager(ILogger<ProcessManager> logger, IConfiguratio
             return new(id, false, $"Docker Compose beendet mit Code {exitCode} — Docker läuft? {detail}".Trim());
         }
         if (!start) DismissStartFailure(id);
-        return new(id, true, start ? $"{name} ist bereit." : $"{name} läuft nicht mehr.");
+        return new(id, true, !start ? $"{name} läuft nicht mehr." : id == "telemetry"
+            ? "Telemetriespeicherung: MQTT-Abos bestätigt; Schreibstatus siehe Fehlerdiagnose."
+            : $"{name} ist bereit.");
     }
 
     private static (string? FileName, string Arguments) ComposeCommand(string action)

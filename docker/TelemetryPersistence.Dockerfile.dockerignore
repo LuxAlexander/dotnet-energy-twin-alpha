@@ -1,0 +1,11 @@
+**
+!Directory.Packages.props
+!src/
+!src/Directory.Build.props
+!src/Shared.Config/
+!src/SimCore.Contracts/
+!src/TelemetryPersistence/
+**/bin
+**/obj
+**/.env
+**/.env.*

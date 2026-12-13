@@ -45,10 +45,9 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 
 ## LB05: Telemetrie als Zeitreihe
 
-[`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker. Er liest Wetter- und
-Gerätetelemetrie aus RabbitMQ und schreibt sie nach InfluxDB.
+[`TelemetryPersistence`](src/TelemetryPersistence/README.md) liest Wetter- und Gerätetelemetrie aus RabbitMQ und schreibt sie nach InfluxDB. Nach der [einmaligen Einrichtung](docker/README.md#live-telemetrie-einrichten-lb05) startet der Leitstand den Dienst unter **Alles starten** automatisch für `Live-Sim-Data`.
 Der [Wetter-Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den optionalen Weg Wetter → RabbitMQ → InfluxDB.
-Der Leitstand bietet [PV-Historie mit NDJSON-Export](src/EnergyTwin.Web/README.md#pv-historie-und-export-lb05-pilot) und [Wetterexport](src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) je Simulationslauf aus dem Testbucket. Die Downloads enthalten Messpunkte und separat gespeicherte Änderungsereignisse.
+Der Leitstand bietet [PV-Historie mit NDJSON-Export](src/EnergyTwin.Web/README.md#pv-historie-und-export-lb05-pilot) und [Wetterexport](src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) je Simulationslauf aus dem Live-Bucket. Die Downloads enthalten Messpunkte und separat gespeicherte Änderungsereignisse.
 Der [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) belegt den Pflichtweg Modbus → Gateway → RabbitMQ → InfluxDB
 für die DC-Ladesäule, einschließlich Datenbank-Neustart und ungültiger Nachricht. Der [gemeinsame Probelauf](docs/verification/lb05-weather-pilot/README.md#gemeinsamer-geräte--und-api-probelauf) prüft alle vier Feldgeräte bis zum InfluxDB-Testbucket und zur JSON-API.
 Vertrag und Schema: [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md); Stand der Arbeiten: [Umsetzungsplan](docs/planing/LB05-Umsetzungsplan.md).

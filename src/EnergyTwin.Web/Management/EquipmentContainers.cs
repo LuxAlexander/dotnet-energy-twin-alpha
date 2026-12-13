@@ -126,6 +126,11 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
     {
         var result = await DockerAsync(["image", "inspect", "--format", "{{.Id}}", profile.Image], cancellationToken);
         if (result.Success) return null;
+        return await RebuildImageAsync(cancellationToken);
+    }
+
+    public async Task<string?> RebuildImageAsync(CancellationToken cancellationToken = default)
+    {
         var engine = await DockerAsync(["info", "--format", "{{.OSType}}"], cancellationToken);
         if (!engine.Success)
             return $"Docker Desktop ist nicht erreichbar. Docker Desktop mit Linux-Containern starten. {engine.Detail}";
@@ -135,9 +140,9 @@ public abstract class EquipmentContainers(ILogger logger, EquipmentContainerProf
         var root = ProcessManager.FindRoot();
         var dockerfile = Path.Combine(root, "docker", $"{profile.Project}.Dockerfile");
         if (!File.Exists(dockerfile) || !Directory.Exists(Path.Combine(root, "src", "Devices", profile.Project)))
-            return $"Das {Name}-Image fehlt und kann ohne Dockerfile und {Name}-Quellcode nicht automatisch erstellt werden. Bitte das vollständige Repository verwenden.";
+            return $"Das {Name}-Image kann ohne Dockerfile und Quellcode nicht gebaut werden. Bitte das vollständige Repository verwenden.";
 
-        logger.LogInformation("{Device}-Image {Image} fehlt und wird automatisch erstellt. Der erste Build kann mehrere Minuten dauern.", Name, profile.Image);
+        logger.LogInformation("{Device}-Image {Image} wird gebaut. Der erste Build kann mehrere Minuten dauern.", Name, profile.Image);
         Interlocked.Increment(ref _imageBuilds);
         try
         {

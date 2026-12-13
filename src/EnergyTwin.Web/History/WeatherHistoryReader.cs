@@ -124,12 +124,13 @@ internal sealed class WeatherHistoryReader(HttpClient http, IConfiguration confi
 
         public static QuerySettings? Load(IConfiguration config)
         {
-            var org = config["WeatherExport:Organization"];
-            var bucket = config["WeatherExport:Bucket"];
-            var token = Environment.GetEnvironmentVariable("ENERGYTWIN_WEATHER_EXPORT_TOKEN");
+            var bucket = config["WeatherExport:Bucket"] ?? LiveHistoryConfiguration.Bucket;
+            var live = bucket.Equals(LiveHistoryConfiguration.Bucket, StringComparison.Ordinal);
+            var org = config["WeatherExport:Organization"] ?? (live ? LiveHistoryConfiguration.Organization() : null);
+            var token = Environment.GetEnvironmentVariable("ENERGYTWIN_WEATHER_EXPORT_TOKEN") ??
+                (live ? LiveHistoryConfiguration.ReadToken() : null);
             if (string.IsNullOrWhiteSpace(org) || string.IsNullOrWhiteSpace(bucket) || bucket.Length > 100 ||
                 !bucket.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or ' ') ||
-                bucket.Equals("Live-Sim-Data", StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(token) || token.Any(c => c is < '!' or > '~') ||
                 !Uri.TryCreate(config["WeatherExport:Url"] ?? "http://127.0.0.1:8086", UriKind.Absolute, out var uri) ||
                 !uri.IsLoopback || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0 ||

@@ -110,6 +110,11 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
     {
         var result = await DockerAsync(["image", "inspect", "--format", "{{.Id}}", Image], cancellationToken);
         if (result.Success) return null;
+        return await RebuildImageAsync(cancellationToken);
+    }
+
+    public async Task<string?> RebuildImageAsync(CancellationToken cancellationToken = default)
+    {
         var engine = await DockerAsync(["info", "--format", "{{.OSType}}"], cancellationToken);
         if (!engine.Success)
             return $"Docker Desktop ist nicht erreichbar. Docker Desktop mit Linux-Containern starten. {engine.Detail}";
@@ -119,9 +124,9 @@ public sealed class PvContainers(ILogger<PvContainers> logger)
         var root = ProcessManager.FindRoot();
         var dockerfile = Path.Combine(root, "docker", "PvSimulator.Dockerfile");
         if (!File.Exists(dockerfile) || !Directory.Exists(Path.Combine(root, "src", "Devices", "PvSimulator")))
-            return "Das PV-Image fehlt und kann ohne Dockerfile und PV-Quellcode nicht automatisch erstellt werden. Bitte das vollständige Repository verwenden.";
+            return "Das PV-Image kann ohne Dockerfile und PV-Quellcode nicht gebaut werden. Bitte das vollständige Repository verwenden.";
 
-        logger.LogInformation("PV-Image {Image} fehlt und wird automatisch erstellt. Der erste Build kann mehrere Minuten dauern.", Image);
+        logger.LogInformation("PV-Image {Image} wird gebaut. Der erste Build kann mehrere Minuten dauern.", Image);
         Interlocked.Increment(ref _imageBuilds);
         try
         {

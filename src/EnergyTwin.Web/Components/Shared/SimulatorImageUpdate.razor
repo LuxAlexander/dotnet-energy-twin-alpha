@@ -1,0 +1,95 @@
+@using EnergyTwin.Web.History
+@inject ProcessManager Processes
+@inject InstanceStore Store
+@inject PvHistoryReader History
+@inject LiveStore Live
+@inject ILogger<SimulatorImageUpdate> Log
+
+<details id="simulator-update">
+    <summary>Simulator-Einstellungen</summary>
+    <div class="simulator-update-panel">
+        <p>PV, Ladesäule und Kühlhaus aus dem aktuellen lokalen Quellcode bauen.</p>
+        <button type="button" @onclick="Prepare" disabled="@(_busy || _targets is not null)">Simulator-Images aktualisieren</button>
+        @if (_targets is { } targets)
+        {
+            <div role="group" aria-labelledby="simulator-update-confirmation">
+                <h3 id="simulator-update-confirmation">Update bestätigen</h3>
+                @if (targets.Length > 0)
+                {
+                    <p>Erst wenn alle Builds erfolgreich sind, werden diese laufenden Container nacheinander gestoppt, entfernt und mit ihren bisherigen Startwerten neu erstellt: <strong>@string.Join(", ", targets.Select(target => target.Id))</strong>.</p>
+                    <p>Während des jeweiligen Neustarts sind die Geräte kurz nicht verfügbar. Flüchtige Gerätezustände gehen verloren. Gespeicherte Messdaten und CSV-Dateien bleiben erhalten.</p>
+                }
+                else
+                {
+                    <p>Keine eindeutig erreichbaren, vom Leitstand verwalteten Container gefunden. Es werden nur die Images gebaut.</p>
+                }
+                <p>Gestoppte Geräte bleiben gestoppt. Master, Gateway, Batterie, Wetter, RabbitMQ und InfluxDB laufen unverändert weiter.</p>
+                <button type="button" @onclick="Cancel">Abbrechen</button>
+                <button type="button" class="button-primary" @onclick="UpdateAsync">Update ausführen</button>
+            </div>
+        }
+        @if (_progress is not null)
+        {
+            <p role="status">@_progress</p>
+        }
+        @if (_results.Length > 0)
+        {
+            <ul aria-label="Update-Ergebnisse">
+                @foreach (var result in _results)
+                {
+                    <li><strong>@result.Result.Id:</strong> @(result.Result.Started ? null : "Nicht erfolgreich – ")@result.Result.Detail
+                        @if (_storage.TryGetValue(result.Result.Id, out var storageStatus))
+                        {
+                            <small> · @storageStatus</small>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</details>
+
+@code {
+    private SimulatorUpdateTarget[]? _targets;
+    private SimulatorUpdateResult[] _results = [];
+    private Dictionary<string, string> _storage = new(StringComparer.Ordinal);
+    private bool _busy;
+    private string? _progress;
+
+    private void Prepare() => _targets = Processes.SimulatorUpdateTargets(Store.Instances);
+    private void Cancel() => _targets = null;
+
+    private async Task UpdateAsync()
+    {
+        if (_busy || _targets is not { } targets) return;
+        _targets = null;
+        _busy = true;
+        _results = [];
+        _storage.Clear();
+        try
+        {
+            _results = await Processes.UpdateSimulatorImagesAsync(targets, status =>
+            {
+                _progress = status;
+                StateHasChanged();
+            });
+            var replaced = _results.Where(result => result.StartedAt is not null).ToArray();
+            if (replaced.Length == 0) return;
+            _progress = "Neue Messpunkte in Live-Sim-Data werden geprüft …";
+            StateHasChanged();
+            var checks = await Task.WhenAll(replaced.Select(async result =>
+                (result.Result.Id, Status: await SimulatorUpdateTelemetry.CheckAsync(result, History, Live))));
+            _storage = checks.ToDictionary(check => check.Id, check => check.Status, StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            Log.LogWarning(ex, "Simulator-Update konnte nicht vollständig ausgeführt werden.");
+            _results = [.. _results, new(new("Update", false, "Abgebrochen. Containerzustand prüfen; Details stehen im Webdienst-Protokoll."))];
+        }
+        finally
+        {
+            _busy = false;
+            _progress = null;
+        }
+    }
+}

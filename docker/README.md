@@ -47,7 +47,15 @@ Die Beispielwerte sind Platzhalter und müssen vor dem Start ersetzt werden.
 | InfluxDB-Zugang | `INFLUXDB_ADMIN_USER` und `INFLUXDB_ADMIN_PASSWORD` in `docker/.env`; wirkt nur bei der Ersteinrichtung |
 | InfluxDB-Daten | benannte Volumes `energytwin_influxdb-data` und `energytwin_influxdb-config`, Bereitschaft über `influx ping` |
 
-**Buckets ansehen:** InfluxDB starten, <http://localhost:8086> öffnen und in der richtigen Organisation **Load Data → Buckets** wählen. Die `lb05-test-*`-Buckets der isolierten Prüfskripte gehören zu separaten Containern und werden beim Aufräumen entfernt. `Live-Sim-Data` ist als Produktivbucket vorgesehen und wird vom Pilot-Worker nicht beschrieben.
+### Live-Telemetrie einrichten (LB05)
+
+1. In <http://localhost:8086> unter **Load Data → Buckets** in derselben Organisation wie `INFLUXDB_ORG` (Standard `dotnet`) den Bucket `Live-Sim-Data` mit Aufbewahrung **Forever** anlegen. `sensordata` und vorhandene Volumes bleiben unverändert.
+2. Unter **Load Data → API Tokens** zwei benutzerdefinierte Tokens für genau diesen Bucket erstellen: eines **nur zum Schreiben**, eines **nur zum Lesen**. Die Tokenwerte jeweils als einzelne Zeile lokal in `docker/telemetry-secrets/write.token` bzw. `docker/telemetry-secrets/read.token` ablegen. Diese Dateien sind ignoriert. Der Container erhält nur das Schreibtoken, der Leitstand liest nur das Lesetoken. Unter Linux muss die Container-UID 1654 das Schreibtoken lesen und in `docker/telemetry-state/` schreiben können; Zugang zur Token-Datei auf die nötigen Konten beschränken.
+3. Das Worker-Image einmalig (und nach Änderungen am Worker) vom Repository-Hauptordner aus bauen: `docker compose --project-directory docker --profile live-telemetry build telemetry-persistence`. Der spätere Betrieb benutzt das lokale Image ohne Build oder Pull.
+4. Im Leitstand **Alles starten** wählen. Das Compose-Profil `live-telemetry` startet den Worker nach den Healthchecks von RabbitMQ und InfluxDB. Einzelstarts von RabbitMQ und InfluxDB aktivieren das Profil nicht. **Alles stoppen** beendet den Worker vor RabbitMQ und InfluxDB, ohne Daten oder Checkpoints zu löschen.
+5. Im **Data Explorer** den Bucket `Live-Sim-Data` und den **virtuellen UTC-Zeitraum** des Masters wählen. Für die Abonnements ist der Worker-Healthcheck zuständig; Schreibfehler und Wiederanlauf stehen im Leitstand unter **Fehlerdiagnose → Datenspeicherung**.
+
+Die `lb05-test-*`-Buckets der Prüfskripte liegen in separaten Containern und werden anschließend entfernt. Bereits vergangene Live-Messungen werden nicht nachträglich importiert.
 
 Die Ports sind nur auf diesem Rechner erreichbar. Anmeldung in der Management-Oberfläche mit den Werten aus `.env`.
 Für einen MQTT-Viewer: Host `127.0.0.1`, Port `1883`, dieselben Zugangsdaten, kein TLS, Topic `energytwin/#`.
@@ -120,7 +128,7 @@ Unter „PV-Anlagen“ in der Web-App eine Instanz auswählen oder anlegen und s
 Fehlt das Image, baut die Web-App es automatisch aus dem vollständigen Repository im Docker-Kontext
 `desktop-linux` (Windows). Docker Desktop muss laufen; der erste Build benötigt Internet und kann
 mehrere Minuten dauern. Nach spätestens zehn Minuten wird der Buildversuch abgebrochen.
-Vorhandene Images werden weiterverwendet; für Quellcodeänderungen das Image manuell neu bauen.
+Vorhandene Images werden weiterverwendet. Für Quellcodeänderungen in der [Anlagenübersicht unter Simulator-Einstellungen](../src/EnergyTwin.Web/README.md) **Simulator-Images aktualisieren** wählen oder das Image manuell neu bauen.
 Beim Neustart wird das Image vor dem Stoppen der laufenden PV bereitgestellt.
 Buildfehler erscheinen in der Rückmeldung und ausführlich im Webdienst-Protokoll.
 Die Web-App legt je PV-ID einen Container an. Sie bindet den eingestellten CSV-Ordner ein, veröffentlicht

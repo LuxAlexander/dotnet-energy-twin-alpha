@@ -1,8 +1,12 @@
-# TelemetryPersistence – LB05-Wetterpilot
+# TelemetryPersistence – LB05
 
-Eigenständig startbarer .NET-10-Dienst. Er empfängt Wetter- und Gerätetelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für PV, DC-Ladesäule, Batteriespeicher und Kühlhaus gespeichert. Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
+Der .NET-10-Dienst empfängt Wetter- und Gerätetelemetrie aus RabbitMQ und speichert Messpunkte für Wetter, PV, DC-Ladesäule, Batteriespeicher und Kühlhaus in InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger.
 
 ## Starten
+
+Für den Live-Betrieb einmalig [Bucket und Tokens einrichten](../../docker/README.md#live-telemetrie-einrichten-lb05) und im Leitstand **Alles starten** wählen. Compose setzt `Influx:Live=true` ausschließlich für `Live-Sim-Data`, bindet das bucketbezogene Schreibtoken ein und erhält Checkpoints und Betriebslog in `docker/telemetry-state/`. Nach einem Schreibfehler beendet sich der Worker ohne MQTT-Quittierung; Docker startet ihn im Live-Betrieb erneut. Das ist keine Garantie für verlustfreie Aufzeichnung bei längeren Ausfällen.
+
+### Isolierter Testbetrieb
 
 Voraussetzungen: laufender RabbitMQ mit MQTT-Plugin, InfluxDB 2 mit **separatem Testbucket**, ein Schreibtoken für diesen Bucket, Master und [Wettersimulator mit MQTT](../WeatherSimulator/README.md). Erst Broker und InfluxDB starten, dann den Worker; für den ersten Wetterstrom anschließend Master und Wetter starten. Testbucket und Token vor dem Start in InfluxDB einrichten. Für den Worker aus dem Repository-Hauptordner in PowerShell 7:
 
@@ -28,7 +32,7 @@ Remove-Item Env:ENERGYTWIN_INFLUX_TOKEN
 - **Empfang:** Der `TelemetryWorker` registriert Quellen über `IMessageMapper` und abonniert im Pilot `energytwin/weather/+/measurements` mit MQTT 5 und QoS 1. Er verlangt ein bestätigtes QoS-1-Abo; eine feste Client-ID und eine Sitzungsablaufzeit von einer Stunde sind gesetzt. Wetterstatus werden nicht abonniert, leere Löschmeldungen und unveränderte Stände erzeugen keinen Punkt. Ungültige Nachrichten werden gemeldet und quittiert, damit sie den Empfang nicht blockieren.
 - **Abbildung:** `WeatherMapper` schreibt das Measurement `weather` mit Tags `location`, `master_session` (GUID ohne Bindestriche) und `run_id`. Fields: `temperature_c` (°C, Float), `irradiation_w_m2` (W/m², Float), `condition`, `mode`, `model_hour_utc`, `message_id` (Text) und `seq` (Integer). Der Punktzeitstempel ist `simTimeUtc` in UTC, mit Schreibpräzision Nanosekunden und ohne Verschiebung. `model_hour_utc` bezeichnet den Wetter-Stundenbeginn. Abfragen nach dem simulierten Zeitraum wählen, nicht nach der Wanduhr.
 - **Schreibadapter:** `ITelemetryWriter` erhält einen vorbereiteten `TelemetryPoint` und gibt `WriteResult` zurück. `InfluxHttpWriter` schreibt per HTTP Line Protocol und kennt weder Broker noch Wetter- oder PV-Felder. Dominik kann denselben Adapter um das endgültige Schema, weitere Feldtypen und produktive Wiederholungslogik erweitern; kein zweiter Schreibpfad nötig.
-- **Fehlergrenze des Piloten:** Ohne bestätigten Schreibzugriff keine MQTT-Quittierung; der Worker beendet sich mit Fehlercode, ohne eine lokale Warteschlange anzulegen. Die Probe belegt Wiederzustellung nach `HTTP 401` und manuellem Worker-Neustart mit derselben Client-ID. Automatische Wiederholung und Downsampling bleiben offen.
+- **Fehlergrenze:** Ohne bestätigten Schreibzugriff keine MQTT-Quittierung; der Worker beendet sich mit Fehlercode, ohne eine lokale Warteschlange anzulegen. Die isolierte Probe belegt Wiederzustellung nach `HTTP 401` und manuellem Worker-Neustart mit derselben Client-ID. Im Live-Betrieb übernimmt Docker den Neustart. Downsampling bleibt offen.
 
 ## Gerätetelemetrie (LB05, Phase 3)
 
@@ -46,7 +50,7 @@ Remove-Item Env:ENERGYTWIN_INFLUX_TOKEN
 
 Der Worker protokolliert Schreibfehler und den ersten bestätigten Schreibzugriff danach. Aufeinanderfolgende gleichartige Fehler werden auch über einen Worker-Neustart hinweg in einem Eintrag mit Anzahl sowie erstem und letztem Zeitpunkt zusammengefasst. Das Log enthält höchstens 100 Einträge und keine Zugangsdaten, MQTT-Payloads oder erfolgreichen Einzelmessungen.
 
-**Leitstand → Fehlerdiagnose → Datenspeicherung** liest dieselbe lokale Datei, auch wenn InfluxDB nicht läuft. Standard ist `EnergyTwin/telemetry-operations.json` unter den lokalen Anwendungsdaten. Für einen abweichenden Ort Worker und Leitstand mit demselben absoluten Pfad über `Telemetry:OperationsLog` starten. Pro Datei ist genau ein schreibender Worker vorgesehen. Die Anzeige zeigt den letzten protokollierten Befund, keine laufende InfluxDB-Gesundheitsprüfung.
+**Leitstand → Fehlerdiagnose → Datenspeicherung** liest im Live-Betrieb `docker/telemetry-state/telemetry-operations.json`, auch wenn InfluxDB nicht läuft. Für einen isolierten Probelauf Worker und Leitstand mit demselben absoluten Pfad über `Telemetry:OperationsLog` starten. Pro Datei schreibt genau ein Worker. Die Anzeige zeigt den letzten protokollierten Befund, keine laufende InfluxDB-Gesundheitsprüfung.
 
 ## Änderungsereignisse für PV und Wetter
 

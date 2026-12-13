@@ -85,7 +85,7 @@ PV-Befehle verwenden den lokalen Steuerzugang. Master-Befehle werden wie unten b
 
 Unterhalb des Live-Diagramms auf der PV-Seite **Historie → Gespeicherte Läufe laden** wählen. Dann PV-Instanz und optional das virtuelle UTC-Zeitfenster auswählen und **Messpunkte anzeigen**. Negative Wirkleistung bedeutet Einspeisung. Der belegte Zählerzuwachs ist die Summe gültiger Zählerdifferenzen innerhalb desselben PV-Prozesses, keine Garantie für den vollständigen Ertrag. Fehlende Werte erscheinen als „—“. Bei mehr als 2.000 Punkten das Zeitfenster eingrenzen oder die vollständige Auswahl herunterladen.
 
-Voraussetzung ist ein befüllter lokaler InfluxDB-Testbucket und ein separates **Lesetoken nur für diesen Bucket**. Aus dem Repository-Hauptordner in PowerShell 7:
+Standardziel ist `Live-Sim-Data` mit separatem Lesetoken aus der [einmaligen Einrichtung](../../docker/README.md#live-telemetrie-einrichten-lb05). Für isolierte Tests können Bucket, Organisation und Lesetoken überschrieben werden. Aus dem Repository-Hauptordner in PowerShell 7:
 
 ```powershell
 $env:ENERGYTWIN_PV_HISTORY_TOKEN = Read-Host -MaskInput 'InfluxDB-Lesetoken'
@@ -93,7 +93,7 @@ dotnet run --project src/EnergyTwin.Web -- --PvHistory:Organization <organisatio
 Remove-Item Env:ENERGYTWIN_PV_HISTORY_TOKEN
 ```
 
-`PvHistory:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. `Live-Sim-Data` wird im Pilot nicht gelesen. Das Token bleibt serverseitig.
+`PvHistory:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. Das Token bleibt serverseitig.
 
 Der Download nutzt `GET /api/v1/simulations/{simulationId}/pv/export`. Die Laufkennung ist `<Master-UUID ohne Bindestriche>:<Laufnummer>`; optional sind `deviceId`, `from` (inklusiv) und `to` (exklusiv), jeweils in virtueller UTC-Zeit mit `Z`. Ohne diese Filter liefert die API alle gespeicherten PV-Messpunkte und Änderungsereignisse des Laufs. Eine Messpunktzeile enthält u. a. `deviceId`, `pvSessionId`, `simTimeUtc`, `messageId` und `values` (Messwerte unter ihren MQTT-Schlüsseln; fehlende Werte sind `null`). Kein Treffer ergibt einen leeren Download. [Isolierte Probe](../../docs/verification/lb05-weather-pilot/README.md#pv-historie-und-export-im-leitstand).
 
@@ -103,7 +103,7 @@ PV- und Wetterexport streamen erst die Messpunkte im bisherigen Format, anschlie
 
 ## Gerätehistorie als JSON und Swagger (LB05)
 
-Nach dem Start mit der oben gezeigten `PvHistory`-Konfiguration die [lokale Swagger UI](http://localhost:5180/swagger/) öffnen. Das OpenAPI-Dokument liegt unter `/swagger/v1/swagger.json`; die Oberfläche benötigt kein CDN.
+Die [lokale Swagger UI](http://localhost:5180/swagger/) verwendet dieselbe Konfiguration wie PV-Historie und Wetterexport. Das OpenAPI-Dokument liegt unter `/swagger/v1/swagger.json`; die Oberfläche benötigt kein CDN.
 
 1. `GET /api/v1/simulations` liefert die gespeicherten Laufkennungen (`simulationId`), Geräte-IDs (`deviceId`) und Measurements.
 2. `GET /api/v1/simulations/{simulationId}/{measurement}?deviceId=…` liefert die zugehörigen Messpunkte als JSON. Die vier konkreten Routen enden auf `pv`, `charger`, `battery` und `cold_room`.
@@ -112,7 +112,7 @@ Die Punkte sind nach Modellzeit aufsteigend sortiert. Optional grenzen `fromUtc`
 
 ## Wetterexport (LB05-Pilot)
 
-Der Leitstand kann gespeicherte Wetterpunkte und Änderungsereignisse eines Simulationslaufs als NDJSON herunterladen. Der Export liest nur aus einem lokalen InfluxDB-Testbucket. In InfluxDB dafür ein separates Token mit **reinem Lesezugriff auf diesen Bucket** anlegen. Den Leitstand aus dem Repository-Hauptordner in PowerShell 7 starten:
+Der Leitstand kann gespeicherte Wetterpunkte und Änderungsereignisse eines Simulationslaufs als NDJSON herunterladen. Standardmäßig nutzt er dieselbe Live-Einrichtung und dasselbe Lesetoken wie die PV-Historie. Für einen isolierten Probelauf den Leitstand aus dem Repository-Hauptordner in PowerShell 7 starten:
 
 ```powershell
 $env:ENERGYTWIN_WEATHER_EXPORT_TOKEN = Read-Host -MaskInput 'InfluxDB-Lesetoken'
@@ -120,7 +120,7 @@ dotnet run --project src/EnergyTwin.Web -- --WeatherExport:Organization <organis
 Remove-Item Env:ENERGYTWIN_WEATHER_EXPORT_TOKEN
 ```
 
-`WeatherExport:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. `Live-Sim-Data` und das Schreibtoken des Workers werden nicht verwendet. Das Lesetoken bleibt serverseitig.
+`WeatherExport:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. Das Schreibtoken erhält ausschließlich der Worker. Das Lesetoken bleibt serverseitig.
 
 Mit derselben Konfiguration stehen zwei lesende Wetter-Endpunkte in [Swagger](http://localhost:5180/swagger/) bereit:
 
@@ -175,14 +175,14 @@ verbinden sich Web-App und Master automatisch erneut.
 Im Reiter „Einstellungen" einer Instanz: Starten, Beenden und Löschen
 (allein für Geräteinstanzen). Unter „MQTT-Nachrichten“ lassen sich RabbitMQ („Kommunikation“) und
 InfluxDB („Datenbank“) separat starten.
-„Alles starten" startet RabbitMQ und InfluxDB über Docker Compose und wartet auf ihre Healthchecks, dann startet es den Time Master
+„Alles starten" startet RabbitMQ und InfluxDB über Docker Compose, wartet auf ihre Healthchecks und startet danach die Telemetriespeicherung. Nach diesem Startschritt (dessen Ergebnis im Leitstand angezeigt wird) startet es den Time Master
 (zunächst pausiert), dann Gateway, Wetterdienst und Geräte in dieser Reihenfolge. Sobald die Steuerung
 bereit ist, sendet „Alles starten" innerhalb der Wartezeit den Fortsetzen-Befehl. Läuft die Wartezeit
 ab, kann der Master nach dem Verbindungsaufbau manuell fortgesetzt werden. Ist ein Port belegt oder läuft
 unser Master bereits extern, wird das Modul übersprungen (Meldung pro Modul). Der Startbereich zeigt den Fortschritt
 und weist nur bei einem laufenden Geräte-Image-Build auf Internetbedarf hin. Kurzmeldungen verschwinden nach zwei Minuten.
 „Alles starten" ist deaktiviert, sobald alle Module laufen; „Alles stoppen" stoppt nach Bestätigung Master → Geräte
-→ Wetter → Gateway → RabbitMQ und InfluxDB, ohne Docker-Datenvolumes zu löschen.
+→ Wetter → Gateway → Telemetriespeicherung → RabbitMQ und InfluxDB, ohne Docker-Datenvolumes zu löschen.
 
 Grenzen: Nach einem Webdienst-Neustart laufen Prozesse weiter und werden an Port und Kommandozeile
 wiedererkannt; sie können dann über „Einstellungen → Beenden" bzw. „Alles stoppen"
@@ -219,6 +219,8 @@ ausführlich im Webdienst-Protokoll. Die manuellen Image-Builds für
 [Kühlhaus](../../docker/README.md#kuehlhaus-simulator-im-container-lb04) und
 [Ladesäule](../../docker/README.md#ladesaeulen-simulator-im-container-lb04) bleiben möglich. Modbus bleibt auf dem
 eingestellten Windows-Port lokal erreichbar, CSV-Dateien bleiben im eingestellten Windows-Ordner.
+
+Unter **Anlagenübersicht → Simulator-Einstellungen → Simulator-Images aktualisieren** baut der Leitstand PV-, Ladesäulen- und Kühlhaus-Images aus dem aktuellen lokalen Repository. Erst nach allen erfolgreichen Builds stoppt und entfernt er die in der Bestätigung genannten verwalteten Container und erstellt sie mit ihren aktiven Startwerten nacheinander neu. Nicht laufende und extern gestartete Geräte bleiben unangetastet. Master, Gateway, Batterie, Wetter, RabbitMQ und InfluxDB laufen weiter. Flüchtige Gerätezustände gehen beim Ersatz verloren; gespeicherte Messdaten und CSV-Dateien bleiben erhalten. Die Ergebnisliste unterscheidet den bestätigten Steuerzugang und einen separat nachgelesenen neuen Messpunkt im Live-Bucket. Bei pausiertem Master kann dieser Messpunkt ausbleiben.
 Für die Live-Bedienung aktiviert die Web-App den lokalen Steuerzugang (PV 5191, Kühlhaus 5192, Ladesäule 5193, jeweils nur
 Loopback); ein Start gilt erst nach Bestätigung durch diesen Zugang. Die Container werden nach einem
 Web-App-Neustart wiedererkannt. Details zu Status und Logs stehen im

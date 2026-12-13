@@ -5,10 +5,12 @@ using Shared.Config;
 using TelemetryPersistence;
 
 var builder = Host.CreateApplicationBuilder(args);
+var readyFile = builder.Configuration["Telemetry:ReadyFile"];
+if (readyFile is not null) File.Delete(readyFile);
 var settings = WorkerSettings.Load(builder.Configuration);
 if (settings is null)
 {
-    Console.Error.WriteLine("Konfiguration fehlt oder ist ungültig. MQTT-Einstellungen sowie Influx:Url, Influx:Organization, Influx:Bucket und ENERGYTWIN_INFLUX_TOKEN prüfen. Der Pilot schreibt nicht nach Live-Sim-Data.");
+    Console.Error.WriteLine("Konfiguration fehlt oder ist ungültig. MQTT, Influx:Url, Influx:Organization, Influx:Bucket und das Schreibtoken prüfen. Live-Sim-Data erfordert Influx:Live=true.");
     return 2;
 }
 
@@ -30,5 +32,6 @@ builder.Services.AddHttpClient<ITelemetryWriter, InfluxHttpWriter>(client => cli
 builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 builder.Services.AddHostedService<TelemetryWorker>();
 using var host = builder.Build();
-await host.RunAsync();
+try { await host.RunAsync(); }
+finally { if (readyFile is not null) File.Delete(readyFile); }
 return Environment.ExitCode;

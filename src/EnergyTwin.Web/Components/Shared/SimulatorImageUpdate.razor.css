@@ -1,0 +1,27 @@
+details {
+    border: 1px solid var(--line);
+    border-radius: .65rem;
+    background: var(--surface);
+    margin-block: 0 1rem;
+}
+
+summary {
+    padding: .65rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.simulator-update-panel {
+    padding: 0 1rem 1rem;
+    overflow-wrap: anywhere;
+}
+
+[role='group'] {
+    border-block-start: 1px solid var(--line);
+    margin-block-start: .9rem;
+    padding-block-start: .4rem;
+}
+
+[role='group'] > button {
+    margin: 0 .4rem .3rem 0;
+}

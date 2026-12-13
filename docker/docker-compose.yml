@@ -57,6 +57,46 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  telemetry-persistence:
+    profiles: [live-telemetry]
+    image: energytwin/telemetry-persistence:local
+    build:
+      context: ..
+      dockerfile: docker/TelemetryPersistence.Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+    environment:
+      Mqtt__Host: rabbitmq
+      Mqtt__ClientId: energytwin-telemetry-live
+      ENERGYTWIN_MQTT_USER: ${RABBITMQ_DEFAULT_USER}
+      ENERGYTWIN_MQTT_PASSWORD: ${RABBITMQ_DEFAULT_PASS}
+      Influx__Url: http://influxdb:8086
+      Influx__Organization: ${INFLUXDB_ORG:-dotnet}
+      Influx__Bucket: Live-Sim-Data
+      Influx__Live: 'true'
+      Influx__TokenFile: /run/secrets/telemetry_write
+      Influx__CheckpointDirectory: /state/checkpoints
+      Telemetry__OperationsLog: /state/telemetry-operations.json
+      Telemetry__ReadyFile: /state/ready
+    secrets:
+      - telemetry_write
+    volumes:
+      - ./telemetry-state:/state
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /state/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+secrets:
+  telemetry_write:
+    file: ./telemetry-secrets/write.token
+
 volumes:
   rabbitmq-data:
   influxdb-data:

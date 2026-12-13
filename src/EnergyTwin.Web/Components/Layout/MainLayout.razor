@@ -101,7 +101,7 @@
         {
             <div class="action-panel" role="group" aria-labelledby="close-plant-heading">
                 <h2 id="close-plant-heading">Gesamte Anlage stoppen?</h2>
-                <p>Die Simulation, RabbitMQ und InfluxDB werden gestoppt. Flüchtige Gerätezustände können verloren gehen. Docker-Datenvolumes bleiben erhalten.</p>
+                <p>Die Simulation, Telemetriespeicherung, RabbitMQ und InfluxDB werden gestoppt. Flüchtige Gerätezustände können verloren gehen. Docker-Datenvolumes bleiben erhalten.</p>
                 <div class="actions">
                     <button @onclick="() => _confirmClose = false" disabled="@_busy">Abbrechen</button>
                     <button class="button-danger" @onclick="CloseAll" disabled="@(_busy || _commandBusy)">@(_busy ? "Wird beendet…" : "Beenden bestätigen")</button>
@@ -249,7 +249,7 @@
         finally { _busy = false; _startLabel = null; StateHasChanged(); }
     }
 
-    private bool AllRunning => ProcessManager.BrokerReachable && ProcessManager.InfluxReachable && InstanceStore.Instances.All(instance =>
+    private bool AllRunning => ProcessManager.BrokerReachable && ProcessManager.InfluxReachable && ProcessManager.TelemetrySubscribed && InstanceStore.Instances.All(instance =>
         instance.Kind is ModuleKind.Broker || ProcessManager.State(instance) is InstanceRunState.ManagedRunning or InstanceRunState.ExternallyReachable);
 
     private async Task StartPlant()
@@ -261,9 +261,13 @@
         {
             var configs = InstanceStore.StartupOrder();
             var results = new List<StartStepResult>();
-            var broker = configs.FirstOrDefault(instance => instance.Kind == ModuleKind.Broker);
-            if (broker is not null) results.Add(await ProcessManager.StartBrokerAsync());
-            results.Add(await ProcessManager.StartInfluxAsync());
+            var broker = await ProcessManager.StartBrokerAsync();
+            var influx = await ProcessManager.StartInfluxAsync();
+            results.Add(broker);
+            results.Add(influx);
+            results.Add(broker.Started && influx.Started
+                ? await ProcessManager.StartTelemetryAsync()
+                : new("telemetry", false, "Telemetriespeicherung nicht gestartet: RabbitMQ oder InfluxDB ist nicht bereit."));
             foreach (var config in configs)
             {
                 if (config.Kind is ModuleKind.Broker) continue;

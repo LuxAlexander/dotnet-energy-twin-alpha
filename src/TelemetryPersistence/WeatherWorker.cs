@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MQTTnet;
@@ -9,7 +10,7 @@ namespace TelemetryPersistence;
 
 internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMessageMapper> mappers, ITelemetryWriter writer,
     IHostApplicationLifetime lifetime, ILogger<TelemetryWorker> log, ChangeTracker changes,
-    StorageOperationReporter operations) : BackgroundService
+    StorageOperationReporter operations, IConfiguration config) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -28,6 +29,7 @@ internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMess
             subscriptionBuilder.WithTopicFilter(filter => filter.WithTopic(mapper.TopicFilter)
                 .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce));
         var subscriptions = subscriptionBuilder.Build();
+        var readyFile = config["Telemetry:ReadyFile"];
         var connectionFailed = false;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -45,11 +47,12 @@ internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMess
                 if (reply.Items.Count == 0 || reply.Items.Any(item => item.ResultCode != MqttClientSubscribeResultCode.GrantedQoS1))
                     throw new InvalidOperationException("Broker hat nicht alle QoS-1-Abos bestätigt.");
                 connectionFailed = false;
+                if (readyFile is not null) await File.WriteAllTextAsync(readyFile, "MQTT QoS 1", stoppingToken);
                 log.LogInformation("Telemetrie-Abos bereit (QoS 1).");
                 await Task.WhenAny(disconnected.Task, failed.Task).WaitAsync(stoppingToken);
                 if (failed.Task.IsCompletedSuccessfully)
                 {
-                    log.LogError("Pilot beendet die Verarbeitung ohne Quittierung: {Reason}", await failed.Task);
+                    log.LogError("Worker beendet die Verarbeitung ohne Quittierung: {Reason}", await failed.Task);
                     Environment.ExitCode = 1;
                     lifetime.StopApplication();
                     break;
@@ -66,6 +69,7 @@ internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMess
             }
             finally
             {
+                if (readyFile is not null) File.Delete(readyFile);
                 if (client.IsConnected)
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
