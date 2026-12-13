@@ -34,6 +34,8 @@ internal static class WeatherExportEndpoint
         {
             await using var cursor = reader.ReadAsync(filter!, token).GetAsyncEnumerator(token);
             bool hasRow = await cursor.MoveNextAsync();
+            await using var changes = reader.ReadChangesAsync(filter!, token).GetAsyncEnumerator(token);
+            bool hasChange = await changes.MoveNextAsync();
             context.Response.ContentType = "application/x-ndjson; charset=utf-8";
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ContentDisposition = $"attachment; filename=\"wetter-{filter!.MasterSession:N}-{filter.RunId.ToString(CultureInfo.InvariantCulture)}.ndjson\"";
@@ -43,6 +45,13 @@ internal static class WeatherExportEndpoint
                 await context.Response.Body.WriteAsync(Newline, token);
                 await context.Response.Body.FlushAsync(token);
                 hasRow = await cursor.MoveNextAsync();
+            }
+            while (hasChange)
+            {
+                await JsonSerializer.SerializeAsync(context.Response.Body, changes.Current, Json, token);
+                await context.Response.Body.WriteAsync(Newline, token);
+                await context.Response.Body.FlushAsync(token);
+                hasChange = await changes.MoveNextAsync();
             }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
@@ -64,8 +73,8 @@ internal static class WeatherExportEndpoint
 
 internal sealed record WeatherExportFilter(Guid MasterSession, long RunId, string? Location, string From, string To)
 {
-    private const string Earliest = "1677-09-21T00:12:43.145224194Z";
-    private const string Latest = "2262-04-11T23:47:16.854775807Z";
+    public const string Earliest = "1677-09-21T00:12:43.145224194Z";
+    public const string Latest = "2262-04-11T23:47:16.854775807Z";
 
     public static bool TryParse(string simulationId, IQueryCollection query, out WeatherExportFilter? filter)
     {

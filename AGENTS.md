@@ -15,9 +15,9 @@ Die zentrale [README](README.md) enthält Architektur, Startreihenfolge und Zust
 | Feldgeräte | PV, Batterie, Ladesäule und Kühlhaus an Zeit, Wetter und Modbus angebunden | Geräte-READMEs im Projektbaum |
 | Modbus | Registerpläne, Geräte-Server und Diagnose-Client umgesetzt | [Verträge](src/Modbus.Contracts/README.md), [Diagnose](src/ModbusDiagnosticClient/README.md) |
 | MQTT | Gateway und RabbitMQ-Broker eingerichtet | [Gateway](src/ModbusRabbitGateway/README.md), [Broker](docker/README.md) |
-| LB05-Persistenz | Wetter, PV und Ladesäule im Testbucket; PV und Ladesäule nutzen die gemeinsame Modbus-Laufkennung und denselben Geräte-Mapper. Batterie und Kühlhaus sind mit Laufkennung, Feldlisten und Feldzuordnungen umgesetzt, aber noch nicht im Testbucket nachgewiesen; produktiver Betrieb offen | [Worker](src/TelemetryPersistence/README.md), [Wetter und PV](docs/verification/lb05-weather-pilot/README.md), [Ladesäule](docs/verification/lb05-charger/README.md) |
+| LB05-Persistenz | Wetter und alle vier Pflichtgeräte im InfluxDB-Testbucket geprüft; separate Änderungsereignisse für PV und Wetter, produktiver Betrieb offen | [Worker](src/TelemetryPersistence/README.md), [Gemeinsamer Probelauf](docs/verification/lb05-weather-pilot/README.md#gemeinsamer-geräte--und-api-probelauf) |
 | Viewer | MQTT Explorer eingerichtet und mit Geräte- und Wetterdaten geprüft | [Anleitung](docs/viewer/README.md) |
-| Weboberfläche | Blazor-Leitstand mit kompakter Anlagenbilanz, Live-Diagrammen je Simulatorinstanz, Fehlerdiagnose, Master-Steuerung und lesendem NDJSON-Wetterexport im Testbetrieb | [Weboberfläche](src/EnergyTwin.Web/README.md), [Gerätebearbeitung](docs/Umsetzung-Geraetebearbeitung.md) |
+| Weboberfläche | Blazor-Leitstand mit Anlagenbilanz, Live-Diagrammen, Fehlerdiagnose mit Datenspeicherungslog, Master-Steuerung, PV-Historie, NDJSON-Export für PV und Wetter sowie lesender Geräte- und Wetter-API mit Swagger | [Weboberfläche](src/EnergyTwin.Web/README.md), [Gerätebearbeitung](docs/Umsetzung-Geraetebearbeitung.md) |
 | Containerbetrieb | PV, Kühlhaus und Ladesäule im Compose-Projekt `energytwin`; Start, Steuerzugang und Stopp isoliert geprüft. Gesamtlauf mit Master und Gateway noch offen | [Docker](docker/README.md#simulatoren-im-compose-projekt) |
 
 ## Arbeitsregeln für Agenten

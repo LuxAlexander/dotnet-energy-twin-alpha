@@ -47,6 +47,8 @@ Die Beispielwerte sind Platzhalter und müssen vor dem Start ersetzt werden.
 | InfluxDB-Zugang | `INFLUXDB_ADMIN_USER` und `INFLUXDB_ADMIN_PASSWORD` in `docker/.env`; wirkt nur bei der Ersteinrichtung |
 | InfluxDB-Daten | benannte Volumes `energytwin_influxdb-data` und `energytwin_influxdb-config`, Bereitschaft über `influx ping` |
 
+**Buckets ansehen:** InfluxDB starten, <http://localhost:8086> öffnen und in der richtigen Organisation **Load Data → Buckets** wählen. Die `lb05-test-*`-Buckets der isolierten Prüfskripte gehören zu separaten Containern und werden beim Aufräumen entfernt. `Live-Sim-Data` ist als Produktivbucket vorgesehen und wird vom Pilot-Worker nicht beschrieben.
+
 Die Ports sind nur auf diesem Rechner erreichbar. Anmeldung in der Management-Oberfläche mit den Werten aus `.env`.
 Für einen MQTT-Viewer: Host `127.0.0.1`, Port `1883`, dieselben Zugangsdaten, kein TLS, Topic `energytwin/#`.
 Die Management-Oberfläche ist eine Broker-Verwaltung, kein Ersatz für den Messwert-Viewer. Ein späteres Wildcard-Abo

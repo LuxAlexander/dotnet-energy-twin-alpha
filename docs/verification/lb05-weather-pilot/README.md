@@ -11,6 +11,7 @@ dotnet build EnergyTwin.sln
 python docs/verification/lb05-weather-pilot/probe.py --log-dir <eigener-protokollordner>
 python docs/verification/lb05-weather-pilot/probe.py --log-dir <eigener-protokollordner> --reject-first-write --restart-influx
 python docs/verification/lb05-weather-pilot/probe.py --log-dir <eigener-protokollordner> --pv
+python docs/verification/lb05-weather-pilot/probe.py --log-dir <eigener-protokollordner> --pv --pv-history
 python docs/verification/lb05-weather-pilot/probe.py --log-dir <eigener-protokollordner> --weather-export
 ```
 
@@ -36,11 +37,13 @@ Mit dem gültigen Token und derselben Client-ID schrieb der neu gestartete Worke
 
 **Prüfgrenze:** Der Wetterpfad ist optional und ersetzt nicht den LB05-Nachweis aus Modbus für die vier Pflichtgeräte. Geprüft wurde eine Schreibablehnung mit manuellem Worker-Neustart, kein Ausfall des Brokers, kein Datenbank-Netzwerkausfall im Schreibmoment und kein Bestätigungsverlust nach bereits erfolgreichem Schreiben. Automatische Wiederholungslogik, interaktive Bedienung und Unit-Tests waren nicht Teil der Probe.
 
+Die erweiterte Probe löst zwei gleichartige HTTP-401-Ablehnungen aus. Der Leitstand zeigt in **Fehlerdiagnose → Datenspeicherung** erst die aktive Störung, nach erfolgreicher Wiederzustellung einen zusammengefassten Fehlereintrag und eine separate Wiederherstellung. Das Log bleibt nach Leitstand-Neustart und bei gestoppter InfluxDB lesbar.
+
 ## PV über Modbus, Gateway und RabbitMQ
 
 `--pv` startet statt des Wettersimulators die PV `PV-71` und das Gateway. Ein unabhängiger Empfänger liest `energytwin/devices/PV-71/measurements`. Die Probe beobachtet eine Wiederholung, schreibt die Leistungsbegrenzung über den bisherigen Modbus-Registerzugang auf 55 %, startet den Master mit derselben Modellzeit neu und startet danach die PV bei weiter pausiertem Master neu. Für die beiden pausierten Läufe vergleicht sie die vollständige Menge erwarteter Nachrichtenkennungen mit den InfluxDB-Zeilen. Danach startet sie einen laufenden Master und gleicht einen positiven Abschnittszähler ab.
 
-Am 2026-12-13 enthielt InfluxDB über den gemeinsamen FC03-Pfad genau drei erwartete Stände um `2020-03-20T12:00:00Z`, alle in Laufnummer `1`. Die wiederholte MQTT-Abfrage erzeugte keinen zusätzlichen Punkt. Die Änderung in der Pause war live sichtbar, blieb aber aus den Messpunkten ausgeschlossen; der Ereignisstrom ist noch offen.
+Am 2026-12-13 enthielt InfluxDB über den gemeinsamen FC03-Pfad genau drei erwartete Stände um `2020-03-20T12:00:00Z`, alle in Laufnummer `1`. Die wiederholte MQTT-Abfrage erzeugte keinen zusätzlichen Punkt. Die aktuelle Probe prüft zusätzlich, dass die Änderung in der Pause als Ereignis mit 100 → 55 % bei unveränderter Modellzeit gespeichert wird.
 
 | Beobachtung | Master-Sitzung | PV-Sitzung | Leistungsbegrenzung | Wirkleistung | Abschnittsenergie |
 |---|---|---|---:|---:|---:|
@@ -54,3 +57,15 @@ Die Kürzel stehen für unterschiedliche, im Probelauf verglichene UUIDs. Die Pr
 ## Wetterexport im Leitstand
 
 `--weather-export` startet zusätzlich den Leitstand auf einem eigenen Loopback-Port. Er erhält nur ein temporäres Lesetoken für den Testbucket. Die Probe vergleicht dieselbe unabhängig beobachtete Wetter-MQTT-Nachricht in InfluxDB und im NDJSON-Download: Standort, Lauf, Zeitstempel, Temperatur, Einstrahlung, Modus und Zustand. Geprüft sind auch Download-Header, leere Treffer für andere Läufe bzw. Standorte, inklusive Unter- und exklusive Obergrenze, `400` bei ungültigen Filtern, `503` ohne Lesetoken und `502` bei Ablehnung durch InfluxDB.
+
+## PV-Historie und Export im Leitstand
+
+`--pv --pv-history` nutzt den gleichen isolierten PV-Lauf und gleicht echte PV-Messpunkte mit dem NDJSON-Download ab: Prozesskennung, Modellzeit, Leistung, Leistungsgrenze und Abschnittsenergie. Die Probe prüft Lauftrennung, Gerätefilter, inklusive Unter-/exklusive Obergrenze, ungültige Filter sowie fehlende und abgelehnte Lesetoken. Der Leitstand erhält kein Schreibtoken und verwendet einen temporären Instanzspeicher. Optional prüft `--pv-history-browser <Pfad-zu-Edge>` mit Node.js (ab Version 22) auch die Bedienung und Darstellung der PV-Seite in einem separaten Browserprofil.
+
+## Gemeinsamer Geräte- und API-Probelauf
+
+Die Exportproben prüfen zusätzlich die Änderungszeilen: `--pv --pv-history` mit einer echten Modbus-Änderung und Trennung der Läufe bei gleicher Modellzeit; `--weather-export` mit einem echten Wetterpunkt als Ausgangswert und kontrollierten MQTT-Nachrichten für zwei Temperaturänderungen am selben Zeitstempel. Letztere werden nach Worker-Neustart und wiederholten Nachrichten genau einmal exportiert. Die interaktive Wettersteuerung wurde dabei nicht bedient.
+
+`python docs/verification/lb05-weather-pilot/probe.py --devices-api --log-dir <eigener-protokollordner>` startet alle vier Pflichtgeräte am selben Master. Am 2026-12-13 stimmten je Gerät ein unabhängig beobachteter MQTT-Messpunkt, der InfluxDB-Testbucket und die JSON-Antwort bei Nachrichtenkennung, Modellzeit und Feldwerten überein. Das ist ein Transportnachweis, kein Test der vollständigen Energiebilanz oder des Produktivbetriebs.
+
+Mit `--devices-browser <Pfad-zu-Edge>` (Node.js ab Version 22) speichert die Probe zusätzlich Screenshots im Protokollordner. Die abgelegten Nachweise zeigen die [Swagger-Übersicht](../../screenshots/swaggerUI/swagger-geraete.png) und echte HTTP-200-Antworten für [Batterie](../../screenshots/swaggerUI/swagger-battery.png) und [Kühlhaus](../../screenshots/swaggerUI/swagger-cold_room.png).

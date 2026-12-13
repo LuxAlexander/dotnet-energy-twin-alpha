@@ -6,6 +6,7 @@
     <ProjectReference Include="../Devices/PvSimulator/PvSimulator.csproj" />
     <ProjectReference Include="../SimCore.Contracts/SimCore.Contracts.csproj" />
     <PackageReference Include="MQTTnet" />
+    <PackageReference Include="Swashbuckle.AspNetCore" />
     <ProjectReference Include="../Shared.Config/Shared.Config.csproj" />
   </ItemGroup>
 </Project>

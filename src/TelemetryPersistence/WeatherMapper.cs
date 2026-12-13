@@ -3,10 +3,10 @@ using System.Text.Json;
 
 namespace TelemetryPersistence;
 
-internal sealed class WeatherMapper : IMessageMapper
+internal sealed class WeatherMapper(ChangeTracker? changes = null) : IMessageMapper
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly Dictionary<string, Sample> _last = new(StringComparer.Ordinal);
+    private readonly ChangeTracker _changes = changes ?? new();
     public string TopicFilter => "energytwin/weather/+/measurements";
     public bool Matches(string topic) => topic.StartsWith("energytwin/weather/", StringComparison.Ordinal) &&
         topic.EndsWith("/measurements", StringComparison.Ordinal);
@@ -33,13 +33,6 @@ internal sealed class WeatherMapper : IMessageMapper
         var temperature = Read(values, "temperature_c", "°C");
         var irradiation = Read(values, "irradiation_w_m2", "W/m²");
         var hour = modelTime.ToString("O", CultureInfo.InvariantCulture);
-        if (_last.TryGetValue(location, out var last) && last.Session == session && last.RunId == message.RunId)
-        {
-            // Punkte mit gleicher Modellzeit könnten sich überschreiben. Bedienereignisse folgen separat.
-            if (simTime <= last.Time || (last.Hour == hour && last.Temperature == temperature &&
-                last.Irradiation == irradiation && last.Mode == message.Mode && last.Condition == message.Condition))
-                return null;
-        }
 
         var runId = message.RunId.Value;
         var point = new TelemetryPoint("weather", simTime,
@@ -59,16 +52,10 @@ internal sealed class WeatherMapper : IMessageMapper
                 ["seq"] = message.Seq.Value,
                 ["message_id"] = id
             });
-        return new(point, location, runId);
+        return _changes.Map(point, location, runId);
     }
 
-    public void Written(MappedPoint mapped)
-    {
-        var point = mapped.Point;
-        _last[mapped.Source] = new(Guid.ParseExact(point.Tags["master_session"], "N"), mapped.RunId,
-            point.ModelTime, (string)point.Fields["model_hour_utc"], (double)point.Fields["temperature_c"],
-            (double)point.Fields["irradiation_w_m2"], (string)point.Fields["mode"], (string)point.Fields["condition"]);
-    }
+    public void Written(MappedPoint mapped) => _changes.Written(mapped);
 
     private static double Read(WeatherValue?[] values, string key, string unit)
     {
@@ -82,6 +69,4 @@ internal sealed class WeatherMapper : IMessageMapper
         long? Seq, string? MessageId, DateTimeOffset? SimTimeUtc, DateTimeOffset? ModelTimeUtc,
         string? Mode, string? Condition, WeatherValue?[]? Measurements);
     private sealed record WeatherValue(string? Key, double? Value, string? Unit);
-    private sealed record Sample(Guid Session, long RunId, DateTimeOffset Time, string Hour, double Temperature,
-        double Irradiation, string Mode, string Condition);
 }

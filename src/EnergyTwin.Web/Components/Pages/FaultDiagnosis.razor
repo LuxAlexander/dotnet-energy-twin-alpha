@@ -1,15 +1,17 @@
 @page "/fehlerdiagnose"
+@using global::Shared.Config
 @implements IAsyncDisposable
 @inject PlantStatus Plant
 @inject ProcessManager Processes
+@inject StorageOperations Storage
 
 <PageTitle>Fehlerdiagnose · EnergyTwin</PageTitle>
 <div class="page-heading"><h1>Fehlerdiagnose</h1></div>
-@if (_snapshot.Issues.Length == 0)
+@if (_snapshot.Issues.Length == 0 && !_storageUnavailable && _operations.FirstOrDefault()?.Failure is null)
 {
     <section class="empty-state"><h2>Keine Fehler erkannt</h2></section>
 }
-else
+else if (_snapshot.Issues.Length > 0)
 {
     <div class="fault-list">
         @foreach (var issue in _snapshot.Issues)
@@ -35,12 +37,47 @@ else
     </div>
 }
 
+<section id="datenspeicherung" class="detail-panel" aria-labelledby="storage-heading">
+    <h2 id="storage-heading">Datenspeicherung</h2>
+    @if (_storageUnavailable)
+    {
+        <p>Das lokale Betriebslog ist derzeit nicht lesbar.</p>
+    }
+    else if (_operations.Length == 0)
+    {
+        <p>Keine Schreibstörungen protokolliert. Das ist keine Live-Prüfung von InfluxDB.</p>
+    }
+    else
+    {
+        <p>@(_operations[0].Failure is null ? "Letzter Befund: Schreibzugriff wiederhergestellt." : "Letzter Befund: Schreibstörung. Noch kein erfolgreicher Schreibzugriff protokolliert.")</p>
+        <ul>
+            @foreach (var entry in _operations)
+            {
+                <li>
+                    <strong>@entry.Title:</strong> @entry.Detail
+                    <span>@entry.FirstUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</span>
+                    @if (entry.Attempts > 1)
+                    {
+                        <span>· @entry.Attempts Versuche · zuletzt @entry.LastUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>
+
 @code {
     private readonly CancellationTokenSource _stop = new();
     private Task? _refresh;
     private PlantSnapshot _snapshot = null!;
+    private StorageOperation[] _operations = [];
+    private bool _storageUnavailable;
 
-    protected override void OnInitialized() => _snapshot = Plant.Read();
+    protected override async Task OnInitializedAsync()
+    {
+        _snapshot = Plant.Read();
+        await ReadStorageAsync();
+    }
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -54,7 +91,27 @@ else
         try
         {
             while (await timer.WaitForNextTickAsync(_stop.Token))
-                await InvokeAsync(() => { _snapshot = Plant.Read(); StateHasChanged(); });
+                await InvokeAsync(async () =>
+                {
+                    await ReadStorageAsync();
+                    _snapshot = Plant.Read();
+                    StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private async Task ReadStorageAsync()
+    {
+        try
+        {
+            var entries = await Storage.ReadAsync(_stop.Token);
+            _operations = entries.Reverse().ToArray();
+            _storageUnavailable = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _storageUnavailable = true;
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }

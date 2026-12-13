@@ -83,6 +83,10 @@ else
                 <LiveChart @key="Id" Title="@LiveView.ChartTitle(_module.Kind)" Unit="@LiveView.Unit(_module.Kind)"
                            Description="@LiveView.ChartDescription(_module.Kind)" RunId="@(_live?.RunId ?? string.Empty)"
                            SeriesKeys="LiveView.ChartSeries(_module.Kind)" SeriesOf="TrendOf" />
+                @if (_module.Kind == ModuleKind.Pv)
+                {
+                    <PvHistoryPanel @key="(typeof(PvHistoryPanel), Id)" PreferredDevice="@Id" />
+                }
                 break;
             case ModuleKind.Weather:
                 @if (_weatherLive is not null)

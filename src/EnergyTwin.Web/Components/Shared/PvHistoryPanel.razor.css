@@ -1,0 +1,15 @@
+.pv-history { margin-top: 1.5rem; min-width: 0; }
+.pv-history header p, .pv-history header h2 { margin: 0 0 .45rem; }
+.pv-history-filters { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin: .85rem 0; }
+.pv-history-filters label { display: grid; gap: .3rem; min-width: 0; }
+.pv-history-filters input, .pv-history-filters select { width: 100%; min-width: 0; }
+.pv-history-filters select { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--sidebar); color: var(--foreground); font: inherit; }
+.pv-history-actions, .pv-history-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem 1rem; }
+.pv-history-result { margin-block: 1rem .5rem; }
+.pv-history-plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .7rem; color: var(--muted); font-size: .8rem; }
+.pv-history-axis, .pv-history-times { display: flex; justify-content: space-between; gap: .45rem; }
+.pv-history-axis { flex-direction: column; text-align: right; }
+.pv-history-times { grid-column: 2; flex-wrap: wrap; }
+.pv-history-plot svg { width: 100%; height: clamp(135px, 24vw, 220px); }
+.pv-history-plot path { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.pv-history-plot .pv-history-zero { stroke: var(--muted); stroke-width: 1; }

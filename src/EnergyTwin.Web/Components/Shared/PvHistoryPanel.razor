@@ -1,0 +1,240 @@
+@using System.Globalization
+@using EnergyTwin.Web.History
+@inject PvHistoryReader Reader
+@implements IDisposable
+
+<section id="pv-history" class="detail-panel pv-history" aria-labelledby="pv-history-heading" aria-busy="@_busy">
+    <header>
+        <p class="eyebrow">InfluxDB · Testbetrieb</p>
+        <h2 id="pv-history-heading">Historie</h2>
+        <p class="muted">Gespeicherte PV-Leistung und Abschnittsenergie nach virtueller Zeit (UTC).</p>
+    </header>
+    @if (!Reader.IsConfigured)
+    {
+        <p class="muted" role="status">Die PV-Historie ist nicht konfiguriert. Für den Testbucket ist ein Lesetoken nötig.</p>
+    }
+    else
+    {
+        <button id="pv-history-runs" type="button" disabled="@_busy" @onclick="LoadRunsAsync">Gespeicherte Läufe laden</button>
+        @if (_runs.Count > 0)
+        {
+            <div class="pv-history-filters">
+                <label>Simulationslauf
+                    <select id="pv-history-run" @bind="_run" @bind:after="SelectRun" disabled="@_busy">
+                        @foreach (var source in _runs)
+                        {
+                            <option value="@source.Run.Id">Lauf @source.Run.RunId · @TimeLabel(source.LastSampleUtc) · @source.Run.Id[..8]</option>
+                        }
+                    </select>
+                </label>
+                <label>PV-Instanz
+                    <select id="pv-history-device" @bind="_device" @bind:after="ClearResult" disabled="@_busy">
+                        @foreach (var device in Devices)
+                        {
+                            <option value="@device">@device</option>
+                        }
+                    </select>
+                </label>
+                <label>Von (UTC, inkl.)
+                    <input id="pv-history-from" type="datetime-local" step="1" value="@_from" disabled="@_busy"
+                           @onchange="args => SetTime(args, true)" />
+                </label>
+                <label>Bis (UTC, exkl.)
+                    <input id="pv-history-to" type="datetime-local" step="1" value="@_to" disabled="@_busy"
+                           @onchange="args => SetTime(args, false)" />
+                </label>
+            </div>
+            <div class="pv-history-actions">
+                <button id="pv-history-load" type="button" disabled="@_busy" @onclick="LoadPointsAsync">Messpunkte anzeigen</button>
+                @if (_download is not null)
+                {
+                    <a id="pv-history-download" href="@_download" download data-enhance-nav="false">Messpunkte als NDJSON herunterladen</a>
+                }
+            </div>
+        }
+        @if (_busy || _status is not null)
+        {
+            <p class="muted" role="status">@(_busy ? "InfluxDB wird gelesen …" : _status)</p>
+        }
+        @if (_points.Length > 0)
+        {
+            <p class="pv-history-result">
+                <strong>Belegter Zählerzuwachs: @Format(_energy, "kWh")</strong>
+                <span class="muted">@(_points.Length == 1 ? "1 gespeicherter Messpunkt" : $"{_points.Length} gespeicherte Messpunkte") · @(_segments == 1 ? "1 PV-Abschnitt" : $"{_segments} PV-Abschnitte")</span>
+            </p>
+            <p class="muted small">Nur Zuwächse zwischen gültigen Zählerständen desselben Abschnitts sind belegt. Fehlende Anfangs- oder Endstände können die Bilanz unvollständig machen.</p>
+            @if (_powerPath.Length > 0)
+            {
+                <div class="pv-history-plot">
+                    <div class="pv-history-axis" aria-hidden="true"><span>@Format(_powerScale, "kW")</span><span>0 kW</span><span>@Format(-_powerScale, "kW")</span></div>
+                    <svg id="pv-history-chart" viewBox="0 0 640 180" preserveAspectRatio="none" role="img" aria-label="Wirkleistung über die virtuelle Zeit. Negative Werte bedeuten Einspeisung. Einzelwerte stehen in der Tabelle.">
+                        <path class="pv-history-zero" d="M0 90H640" />
+                        <path data-series="power" d="@_powerPath" />
+                    </svg>
+                    <div class="pv-history-times"><span>@TimeLabel(_points[0].SimTimeUtc)</span><span>@TimeLabel(_points[^1].SimTimeUtc)</span></div>
+                </div>
+            }
+            <p class="muted small">Wirkleistung unter 0 kW bedeutet Einspeisung. Fehlende Werte sind „—“ und unterbrechen die Kurve. Die Daten sind Stichproben, kein lückenloser Verlauf.</p>
+            <details>
+                <summary>Messpunkte als Tabelle</summary>
+                <div class="trend-table" tabindex="0" role="region" aria-label="Gespeicherte PV-Messpunkte">
+                    <table class="chart-data">
+                        <thead><tr><th scope="col">Modellzeit (UTC)</th><th scope="col">PV-Abschnitt</th><th scope="col">Leistung</th><th scope="col">Abschnittsenergie</th><th scope="col">Leistungsgrenze</th></tr></thead>
+                        <tbody>
+                            @foreach (var point in _points)
+                            {
+                                <tr><th scope="row">@TimeLabel(point.SimTimeUtc)</th><td title="@point.PvSessionId">@point.PvSessionId[..8]</td>
+                                    <td>@Format(point.Value("wirkleistung"), "kW")</td><td>@Format(point.Value("abschnittsenergie"), "kWh")</td>
+                                    <td>@Format(point.Value("leistungsbegrenzung"), "%")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        }
+    }
+</section>
+
+@code {
+    private const int MaxPoints = 2000;
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<PvHistorySource> _sources = [];
+    private IReadOnlyList<PvHistorySource> _runs = [];
+    private PvHistoryPoint[] _points = [];
+    private string _run = "", _device = "", _from = "", _to = "", _powerPath = "";
+    private string? _status, _download;
+    private bool _busy;
+    private double _powerScale;
+    private double? _energy;
+    private int _segments;
+
+    [Parameter, EditorRequired] public string PreferredDevice { get; set; } = "";
+
+    private IEnumerable<string> Devices => _sources.Where(source => source.Run.Id == _run)
+        .Select(source => source.DeviceId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+
+    private async Task LoadRunsAsync()
+    {
+        if (_busy) return;
+        ClearResult();
+        await ReadAsync(async token =>
+        {
+            _sources = await Reader.ListAsync(token);
+            _runs = _sources.DistinctBy(source => source.Run).ToArray();
+            _run = _runs.Any(source => source.Run.Id == _run) ? _run : _runs.FirstOrDefault()?.Run.Id ?? "";
+            SelectRun();
+            if (_runs.Count == 0) _status = "Im Testbucket sind keine PV-Messpunkte gespeichert.";
+        });
+    }
+
+    private void SelectRun()
+    {
+        var devices = Devices.ToArray();
+        _device = devices.Contains(PreferredDevice, StringComparer.Ordinal) ? PreferredDevice : devices.FirstOrDefault() ?? "";
+        ClearResult();
+    }
+
+    private void ClearResult()
+    {
+        _points = [];
+        _status = _download = null;
+    }
+
+    private void SetTime(ChangeEventArgs args, bool from)
+    {
+        if (from) _from = args.Value?.ToString() ?? "";
+        else _to = args.Value?.ToString() ?? "";
+        ClearResult();
+    }
+
+    private async Task LoadPointsAsync()
+    {
+        if (_busy) return;
+        ClearResult();
+        var from = UtcInput(_from);
+        var to = UtcInput(_to);
+        if (!Devices.Contains(_device, StringComparer.Ordinal) || !PvHistoryFilter.TryCreate(_run, _device, from, to, out var filter) || filter is null)
+        {
+            _status = "Ungültiger Zeitraum. Die Untergrenze muss vor der Obergrenze liegen.";
+            return;
+        }
+        await ReadAsync(async token =>
+        {
+            var points = new List<PvHistoryPoint>();
+            await foreach (var point in Reader.ReadAsync(filter, token))
+            {
+                if (points.Count == MaxPoints)
+                {
+                    _status = "Der Zeitraum enthält zu viele Messpunkte für die Anzeige. Zeitraum eingrenzen oder die vollständige Auswahl herunterladen.";
+                    _download = PvExportEndpoint.Url(_run, _device, from, to);
+                    return;
+                }
+                points.Add(point);
+            }
+            _download = PvExportEndpoint.Url(_run, _device, from, to);
+            _points = points.OrderBy(point => point.SimTimeUtc, StringComparer.Ordinal).ThenBy(point => point.PvSessionId, StringComparer.Ordinal).ToArray();
+            if (_points.Length == 0) _status = "Keine PV-Messpunkte für diese Auswahl.";
+            else BuildSummary();
+        });
+    }
+
+    private async Task ReadAsync(Func<CancellationToken, Task> action)
+    {
+        _busy = true;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try { await action(deadline.Token); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) { _status = "InfluxDB antwortet nicht rechtzeitig."; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or FormatException)
+        { _status = "PV-Historie konnte nicht gelesen werden. Testbucket, Lesetoken und InfluxDB prüfen."; }
+        finally { _busy = false; }
+    }
+
+    private void BuildSummary()
+    {
+        _energy = null;
+        _segments = 0;
+        var path = new System.Text.StringBuilder();
+        _powerScale = Math.Max(1, _points.Select(point => Math.Abs(point.Value("wirkleistung") ?? 0)).Max());
+        var start = TimeSeconds(_points[0].SimTimeUtc);
+        var duration = Math.Max(1, TimeSeconds(_points[^1].SimTimeUtc) - start);
+        foreach (var segment in _points.GroupBy(point => point.PvSessionId))
+        {
+            _segments++;
+            bool connected = false;
+            double? previous = null;
+            foreach (var point in segment)
+            {
+                var energy = point.Value("abschnittsenergie");
+                if (previous is >= 0 && energy >= previous)
+                    _energy = (_energy ?? 0) + (energy - previous);
+                previous = energy;
+                if (point.Value("wirkleistung") is not { } power)
+                {
+                    connected = false;
+                    continue;
+                }
+                var x = 4 + 632d * (TimeSeconds(point.SimTimeUtc) - start) / duration;
+                var y = 90 - 82 * (power / _powerScale);
+                path.Append(FormattableString.Invariant($"{(connected ? 'L' : 'M')}{x:0.##} {y:0.##} "));
+                if (!connected) path.Append("h.01 "); // Ein einzelner gültiger Wert bleibt sichtbar.
+                connected = true;
+            }
+        }
+        _powerPath = path.ToString();
+    }
+
+    private static string? UtcInput(string value) => value.Length switch { 0 => null, 16 => value + ":00Z", _ => value + "Z" };
+    private static DateTime TimeValue(string utc) => DateTime.ParseExact(utc[..19], "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+    private static double TimeSeconds(string utc) => (TimeValue(utc) - DateTime.UnixEpoch).TotalSeconds;
+    private static string TimeLabel(string utc) => TimeValue(utc).ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.GetCultureInfo("de-DE"));
+    private static string Format(double? value, string unit) => value is { } number
+        ? $"{number.ToString("0.####", CultureInfo.GetCultureInfo("de-DE"))} {unit}" : "—";
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

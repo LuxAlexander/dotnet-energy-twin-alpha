@@ -48,9 +48,9 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 [`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker. Er liest Wetter- und
 Gerätetelemetrie aus RabbitMQ und schreibt sie nach InfluxDB.
 Der [Wetter-Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den optionalen Weg Wetter → RabbitMQ → InfluxDB.
-Der Leitstand bietet einen [lesenden Wetterexport als NDJSON](src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) je Simulationslauf.
+Der Leitstand bietet [PV-Historie mit NDJSON-Export](src/EnergyTwin.Web/README.md#pv-historie-und-export-lb05-pilot) und [Wetterexport](src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) je Simulationslauf aus dem Testbucket. Die Downloads enthalten Messpunkte und separat gespeicherte Änderungsereignisse.
 Der [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) belegt den Pflichtweg Modbus → Gateway → RabbitMQ → InfluxDB
-für die DC-Ladesäule, einschließlich Datenbank-Neustart und ungültiger Nachricht. Der Nachweis für alle vier Feldgeräte bleibt offen.
+für die DC-Ladesäule, einschließlich Datenbank-Neustart und ungültiger Nachricht. Der [gemeinsame Probelauf](docs/verification/lb05-weather-pilot/README.md#gemeinsamer-geräte--und-api-probelauf) prüft alle vier Feldgeräte bis zum InfluxDB-Testbucket und zur JSON-API.
 Vertrag und Schema: [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md); Stand der Arbeiten: [Umsetzungsplan](docs/planing/LB05-Umsetzungsplan.md).
 
 | Beitrag LB05 | Verantwortlich | Stand | Dokumentation |

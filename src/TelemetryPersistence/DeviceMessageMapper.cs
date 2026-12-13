@@ -57,9 +57,13 @@ internal sealed class DeviceMessageMapper : IMessageMapper
 
     private readonly Dictionary<string, IDeviceFieldMap> _maps;
     private readonly Dictionary<string, Sample> _last = new(StringComparer.Ordinal);
+    private readonly ChangeTracker _changes;
 
-    public DeviceMessageMapper(IEnumerable<IDeviceFieldMap> maps) =>
+    public DeviceMessageMapper(IEnumerable<IDeviceFieldMap> maps, ChangeTracker? changes = null)
+    {
         _maps = maps.ToDictionary(map => map.DeviceType, StringComparer.Ordinal);
+        _changes = changes ?? new();
+    }
 
     public string TopicFilter => "energytwin/devices/+/measurements";
 
@@ -104,8 +108,8 @@ internal sealed class DeviceMessageMapper : IMessageMapper
             process is { } pv && !messageId.EndsWith($":{pv:N}", StringComparison.Ordinal))
             throw new FormatException("messageId passt nicht zu Gerät, Lauf, Modellzeit oder Prozessabschnitt.");
 
-        if (_last.TryGetValue(deviceId, out var last) && last.Session == session && last.RunId == runId &&
-            last.Process == process && epoch <= last.Epoch)
+        if (!map.UsesPvSession && _last.TryGetValue(deviceId, out var last) && last.Session == session && last.RunId == runId &&
+            epoch <= last.Epoch)
             return null;
 
         var reading = new DeviceReading(deviceId, deviceType, session, runId, epoch, seq, messageId, quality, reason, values);
@@ -128,13 +132,19 @@ internal sealed class DeviceMessageMapper : IMessageMapper
             tags[PvSessionTag] = processSession.ToString("N");
 
         var point = new TelemetryPoint(map.Measurement, DateTimeOffset.FromUnixTimeSeconds(epoch), tags, fields);
-        return new(point, deviceId, runId);
+        return map.UsesPvSession ? _changes.Map(point, deviceId, runId) : new(point, deviceId, runId);
     }
 
-    public void Written(MappedPoint mapped) =>
+    public void Written(MappedPoint mapped)
+    {
+        if (mapped.Point.Tags.ContainsKey(PvSessionTag))
+        {
+            _changes.Written(mapped);
+            return;
+        }
         _last[mapped.Source] = new(Guid.ParseExact(mapped.Point.Tags["master_session"], "N"), mapped.RunId,
-            mapped.Point.ModelTime.ToUnixTimeSeconds(),
-            mapped.Point.Tags.TryGetValue(PvSessionTag, out var process) ? Guid.ParseExact(process, "N") : null);
+            mapped.Point.ModelTime.ToUnixTimeSeconds());
+    }
 
     private static bool IsDeviceId(string value) => value.Length is > 0 and <= 40 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -148,7 +158,7 @@ internal sealed class DeviceMessageMapper : IMessageMapper
 
     private sealed record GatewayMeasurement(string? Key, double? Value, string? Unit);
 
-    private sealed record Sample(Guid Session, long RunId, long Epoch, Guid? Process);
+    private sealed record Sample(Guid Session, long RunId, long Epoch);
 }
 
 /// <summary>Lesehilfen für Feldzuordnungen: Schlüssel und Einheit prüfen, fehlende Werte auslassen.</summary>

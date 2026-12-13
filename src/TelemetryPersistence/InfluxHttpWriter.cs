@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
+using Shared.Config;
 
 namespace TelemetryPersistence;
 
@@ -14,19 +15,19 @@ internal sealed class InfluxHttpWriter(HttpClient http, WorkerSettings settings)
             request.Headers.Authorization = new AuthenticationHeaderValue("Token", settings.Token);
             request.Content = new StringContent(Format(point), Encoding.UTF8, "text/plain");
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            return response.IsSuccessStatusCode ? new(true, "") : new(false, $"InfluxDB antwortet mit HTTP {(int)response.StatusCode}.");
+            return response.IsSuccessStatusCode ? new() : new(StorageFailure.Http, (int)response.StatusCode);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(false, "Zeitlimit beim InfluxDB-Schreibzugriff.");
+            return new(StorageFailure.Timeout);
         }
         catch (HttpRequestException)
         {
-            return new(false, "InfluxDB ist für den Schreibzugriff nicht erreichbar.");
+            return new(StorageFailure.Unreachable);
         }
         catch (Exception ex) when (ex is ArgumentException or OverflowException or FormatException)
         {
-            return new(false, "Messpunkt kann nicht als InfluxDB-Zeile geschrieben werden.");
+            return new(StorageFailure.InvalidPoint);
         }
     }
 

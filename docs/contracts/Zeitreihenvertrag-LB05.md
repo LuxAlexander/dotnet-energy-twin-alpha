@@ -1,6 +1,6 @@
 # Zeitreihenvertrag LB05 – Messwerte der vier Pflichtgeräte und des Wetters
 
-**Status:** Gemeinsame Schnittstelle am 2026-12-13 abgestimmt. PV und DC-Ladesäule sind über sie im Testbucket geprüft. Batteriespeicher und Kühlhaus sind umgesetzt; ihre Prüfung im Testbucket und der Produktivbetrieb bleiben offen.
+**Status:** Gemeinsame Schnittstelle am 2026-12-13 abgestimmt. Alle vier Pflichtgeräte sind im [gemeinsamen Probelauf](../verification/lb05-weather-pilot/README.md#gemeinsamer-geräte--und-api-probelauf) bis InfluxDB-Testbucket und Geräte-API geprüft. Produktivbetrieb bleibt offen.
 
 ## Teamentscheidungen vom 2026-12-13
 
@@ -73,7 +73,9 @@ Tempo und Modbus-Schreibdiagnose gehören nicht zur PV-Verlaufsauswahl; Wind, Ni
 
 `PvFieldMap` verwendet denselben `DeviceMessageMapper` wie die Ladesäule. Die bisher freien PV-spezifischen Holding Registers 39–40 enthalten `abschnittsenergie` (Float32, kWh), 41–48 die `pvSessionId`. Der alternative FC04-Pilot ist nicht Teil dieser Umsetzung. Im Measurement `pv` bilden `device_id`, `master_session`, `run_id`, `pv_session` und der virtuelle UTC-Zeitstempel die Punktidentität. Codes und `seq` sind Integer, Energie, Leistung und übrige Messwerte Floats; `message_id`, `quality` und `quality_reason` sind Text. Die Feldliste oben legt die Einheiten fest. Der Worker speichert je Prozessabschnitt nur neue Modellzeit. Ein neuer Prozess im selben Lauf darf bei gleicher Modellzeit einen neuen Abschnitt beginnen; eine reine Sollwertänderung in der Pause erzeugt dagegen keinen weiteren Messpunkt.
 
-Der [PV-Nachweis](../verification/lb05-weather-pilot/README.md#pv-über-modbus-gateway-und-rabbitmq) liest aus einem Testbucket. Der [lesende Wetterexport](../../src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) bleibt davon unabhängig und bietet keinen eigenen Ereignisstrom.
+Der [PV-Nachweis](../verification/lb05-weather-pilot/README.md#pv-über-modbus-gateway-und-rabbitmq) liest aus einem Testbucket. Der [lesende Wetterexport](../../src/EnergyTwin.Web/README.md#wetterexport-lb05-pilot) bleibt davon unabhängig und liefert Wetteränderungen aus `weather_changes`.
+
+Die [PV-Historie im Leitstand](../../src/EnergyTwin.Web/README.md#pv-historie-und-export-lb05-pilot) und die [Geräte-API mit Swagger](../../src/EnergyTwin.Web/README.md#gerätehistorie-als-json-und-swagger-lb05) lesen Messpunkte aus dem Testbucket. Die NDJSON-Exporte enthalten zusätzlich die gespeicherten PV- beziehungsweise Wetteränderungen.
 
 ### Feldliste DC-Ladesäule
 
@@ -163,7 +165,7 @@ Festgelegt am 2026-12-13 von Dominik Zach (Frage 24). Quelle ist der [Registerpl
 
 #### InfluxDB-Abbildung Batteriespeicher
 
-Umgesetzt in `DeviceMessageMapper` und `BatteryFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Ein Nachweis über den vollständigen Datenweg steht noch aus.
+Umgesetzt in `DeviceMessageMapper` und `BatteryFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Datenweg im gemeinsamen Probelauf bis zum Testbucket geprüft.
 
 | Element | Festlegung | Begründung |
 |---|---|---|
@@ -208,7 +210,7 @@ Festgelegt am 2026-12-13 von Dominik Zach (Frage 24). Quelle ist der [Registerpl
 
 #### InfluxDB-Abbildung Kühlhaus
 
-Umgesetzt in `DeviceMessageMapper` und `KuehlhausFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Ein Nachweis über den vollständigen Datenweg steht noch aus.
+Umgesetzt in `DeviceMessageMapper` und `KuehlhausFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Datenweg im gemeinsamen Probelauf bis zum Testbucket geprüft.
 
 | Element | Festlegung | Begründung |
 |---|---|---|
@@ -225,7 +227,7 @@ Umgesetzt in `DeviceMessageMapper` und `KuehlhausFieldMap` ([TelemetryPersistenc
 
 ## Offene Entwurfsfragen
 
-- **Punkt- und Ereignisidentität:** Messpunkte nach Quelle, Lauf und virtueller Zeit trennen. Stabile Ereigniskennungen für beobachtete Änderungen bei Wiederzustellung und Worker-Neustart technisch festlegen. Beim Wetter haben `simTimeUtc` (Zeit der Veröffentlichung im Modell) und `modelTimeUtc` (Stundenbeginn des Wetterwerts) unterschiedliche Bedeutung und dürfen nicht verwechselt werden.
+- **Punkt- und Ereignisidentität (PV/Wetter umgesetzt):** Messpunkte nach Quelle, Lauf und virtueller Zeit trennen. Ereignisse verwenden dieselbe virtuelle Zeit und ein zusätzliches stabiles `event_id`-Tag; die [Worker-Dokumentation](../../src/TelemetryPersistence/README.md#änderungsereignisse-für-pv-und-wetter) beschreibt den Wiederanlauf. Beim Wetter haben `simTimeUtc` (Zeit der Veröffentlichung im Modell) und `modelTimeUtc` (Stundenbeginn des Wetterwerts) unterschiedliche Bedeutung und dürfen nicht verwechselt werden.
 - **Speicherschema und Betrieb:** Measurements, Tags, Fields, UTC-Schreibpräzision, genaue Nachrichtenbestätigung und Nachweise ergänzen. Für das Downsampling sind Ziel-Bucket, Auslöser, Aggregationsfenster, Aggregate und der Umgang mit verspäteten Messpunkten offen. Log-Ablage, Aufbewahrungsgrenze und Zusammenfassung von Wiederholungen konkretisieren.
 
 ## Umsetzung und Abnahme

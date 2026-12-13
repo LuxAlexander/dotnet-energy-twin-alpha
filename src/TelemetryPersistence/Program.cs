@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Shared.Config;
 using TelemetryPersistence;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -12,6 +13,12 @@ if (settings is null)
 }
 
 builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton(new StorageOperations(StorageOperations.PathFor(builder.Configuration["Telemetry:OperationsLog"])));
+builder.Services.AddSingleton<StorageOperationReporter>();
+var checkpointRoot = builder.Configuration["Influx:CheckpointDirectory"] ?? Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EnergyTwin", "telemetry-checkpoints");
+builder.Services.AddSingleton(new ChangeTracker(Path.Combine(checkpointRoot,
+    ChangeTracker.Hash(settings.WriteUrl + "|" + settings.ClientId))));
 builder.Services.AddSingleton<IMessageMapper, WeatherMapper>();
 // Gerätenachrichten des Gateways; je Gerätetyp eine Feldzuordnung (Feldlisten im Zeitreihenvertrag LB05)
 builder.Services.AddSingleton<IDeviceFieldMap, ChargerFieldMap>();

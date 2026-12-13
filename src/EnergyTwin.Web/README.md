@@ -81,9 +81,38 @@ Qualität und Offline-/Dekodierstatus bleiben sichtbar. Wetterwerte werden mit S
 und Lauf des Dienststatus abgeglichen. Gespeicherte Pausenstände sind keine Prozess-Lebendbestätigung.
 PV-Befehle verwenden den lokalen Steuerzugang. Master-Befehle werden wie unten beschrieben gesendet. Befehle werden nicht für spätere Neuversuche gepuffert.
 
+## PV-Historie und Export (LB05-Pilot)
+
+Unterhalb des Live-Diagramms auf der PV-Seite **Historie → Gespeicherte Läufe laden** wählen. Dann PV-Instanz und optional das virtuelle UTC-Zeitfenster auswählen und **Messpunkte anzeigen**. Negative Wirkleistung bedeutet Einspeisung. Der belegte Zählerzuwachs ist die Summe gültiger Zählerdifferenzen innerhalb desselben PV-Prozesses, keine Garantie für den vollständigen Ertrag. Fehlende Werte erscheinen als „—“. Bei mehr als 2.000 Punkten das Zeitfenster eingrenzen oder die vollständige Auswahl herunterladen.
+
+Voraussetzung ist ein befüllter lokaler InfluxDB-Testbucket und ein separates **Lesetoken nur für diesen Bucket**. Aus dem Repository-Hauptordner in PowerShell 7:
+
+```powershell
+$env:ENERGYTWIN_PV_HISTORY_TOKEN = Read-Host -MaskInput 'InfluxDB-Lesetoken'
+dotnet run --project src/EnergyTwin.Web -- --PvHistory:Organization <organisation> --PvHistory:Bucket <testbucket>
+Remove-Item Env:ENERGYTWIN_PV_HISTORY_TOKEN
+```
+
+`PvHistory:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. `Live-Sim-Data` wird im Pilot nicht gelesen. Das Token bleibt serverseitig.
+
+Der Download nutzt `GET /api/v1/simulations/{simulationId}/pv/export`. Die Laufkennung ist `<Master-UUID ohne Bindestriche>:<Laufnummer>`; optional sind `deviceId`, `from` (inklusiv) und `to` (exklusiv), jeweils in virtueller UTC-Zeit mit `Z`. Ohne diese Filter liefert die API alle gespeicherten PV-Messpunkte und Änderungsereignisse des Laufs. Eine Messpunktzeile enthält u. a. `deviceId`, `pvSessionId`, `simTimeUtc`, `messageId` und `values` (Messwerte unter ihren MQTT-Schlüsseln; fehlende Werte sind `null`). Kein Treffer ergibt einen leeren Download. [Isolierte Probe](../../docs/verification/lb05-weather-pilot/README.md#pv-historie-und-export-im-leitstand).
+
+### Änderungsereignisse im NDJSON
+
+PV- und Wetterexport streamen erst die Messpunkte im bisherigen Format, anschließend Ereigniszeilen mit `kind: "change"`, `eventId`, `simTimeUtc`, der Quell- und Laufkennung und `changes` (je Feld `oldValue` und `newValue`). Dieselben Quell- und Zeitfilter gelten für beide Arten von Zeilen. Diagramme und JSON-Gerätehistorie lesen weiterhin nur Messpunkte. Für einen vollständigen Lauf den Export nach Ende der Aufzeichnung starten; ein laufender Export ist kein transaktionaler Snapshot.
+
+## Gerätehistorie als JSON und Swagger (LB05)
+
+Nach dem Start mit der oben gezeigten `PvHistory`-Konfiguration die [lokale Swagger UI](http://localhost:5180/swagger/) öffnen. Das OpenAPI-Dokument liegt unter `/swagger/v1/swagger.json`; die Oberfläche benötigt kein CDN.
+
+1. `GET /api/v1/simulations` liefert die gespeicherten Laufkennungen (`simulationId`), Geräte-IDs (`deviceId`) und Measurements.
+2. `GET /api/v1/simulations/{simulationId}/{measurement}?deviceId=…` liefert die zugehörigen Messpunkte als JSON. Die vier konkreten Routen enden auf `pv`, `charger`, `battery` und `cold_room`.
+
+Die Punkte sind nach Modellzeit aufsteigend sortiert. Optional grenzen `fromUtc` (inklusiv) und `toUtc` (exklusiv) den Zeitraum ein: ISO 8601 in UTC mit `Z`. `limit` erlaubt 1–1.000 Punkte, Standard 200. Unbekannte Läufe und Geräte ergeben `[]`, ungültige Filter `400`, fehlende Lesekonfiguration `503` und ein InfluxDB-Abfragefehler `502`. Die Antwort enthält Nachrichtenkennung, Qualität und Messwerte unter ihren MQTT-Schlüsseln; fehlende Werte sind `null`. Einheiten stehen im [Zeitreihenvertrag](../../docs/contracts/Zeitreihenvertrag-LB05.md). Es gibt keine Schreib- oder Steuerendpunkte in dieser API; die bisherigen NDJSON-Exporte bleiben unverändert.
+
 ## Wetterexport (LB05-Pilot)
 
-Der Leitstand kann bereits gespeicherte Wetterpunkte eines einzelnen Simulationslaufs als NDJSON herunterladen: eine JSON-Zeile je Punkt. Der Export liest nur aus einem lokalen InfluxDB-Testbucket. In InfluxDB dafür ein separates Token mit **reinem Lesezugriff auf diesen Bucket** anlegen. Den Leitstand aus dem Repository-Hauptordner in PowerShell 7 starten:
+Der Leitstand kann gespeicherte Wetterpunkte und Änderungsereignisse eines Simulationslaufs als NDJSON herunterladen. Der Export liest nur aus einem lokalen InfluxDB-Testbucket. In InfluxDB dafür ein separates Token mit **reinem Lesezugriff auf diesen Bucket** anlegen. Den Leitstand aus dem Repository-Hauptordner in PowerShell 7 starten:
 
 ```powershell
 $env:ENERGYTWIN_WEATHER_EXPORT_TOKEN = Read-Host -MaskInput 'InfluxDB-Lesetoken'
@@ -93,7 +122,12 @@ Remove-Item Env:ENERGYTWIN_WEATHER_EXPORT_TOKEN
 
 `WeatherExport:Url` ist standardmäßig `http://127.0.0.1:8086` und erlaubt nur Loopback. `Live-Sim-Data` und das Schreibtoken des Workers werden nicht verwendet. Das Lesetoken bleibt serverseitig.
 
-`GET /api/v1/simulations/{simulationId}/weather/export` nutzt als `simulationId` die Master-Sitzung aus der Wetter-MQTT-Nachricht als UUID ohne Bindestriche und die positive Laufnummer, getrennt durch einen Doppelpunkt: `<masterSession:N>:<runId>`. Ohne Parameter werden alle gespeicherten Wetterpunkte dieses Laufs ausgegeben. Optionale Filter:
+Mit derselben Konfiguration stehen zwei lesende Wetter-Endpunkte in [Swagger](http://localhost:5180/swagger/) bereit:
+
+- `GET /api/v1/simulations/weather` findet gespeicherte Laufkennungen und Standorte.
+- `GET /api/v1/simulations/{simulationId}/weather?location=salzburg` liefert nach Modellzeit aufsteigende Wetterpunkte als JSON. Optional: `fromUtc` (inklusiv), `toUtc` (exklusiv) und `limit` (1–1.000, Standard 200). Unbekannte Kombinationen ergeben `[]`, ungültige Filter `400`, fehlende Lesekonfiguration `503` und Abfragefehler `502`. Änderungsereignisse stehen weiter im NDJSON-Export; eine eigene Wetterseite gibt es nicht.
+
+`GET /api/v1/simulations/{simulationId}/weather/export` nutzt als `simulationId` die Master-Sitzung aus der Wetter-MQTT-Nachricht als UUID ohne Bindestriche und die positive Laufnummer, getrennt durch einen Doppelpunkt: `<masterSession:N>:<runId>`. Ohne Parameter werden alle gespeicherten Wetterpunkte und Änderungsereignisse dieses Laufs ausgegeben. Optionale Filter:
 
 | Parameter | Bedeutung |
 |---|---|

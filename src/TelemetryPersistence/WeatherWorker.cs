@@ -8,7 +8,8 @@ using MQTTnet.Protocol;
 namespace TelemetryPersistence;
 
 internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMessageMapper> mappers, ITelemetryWriter writer,
-    IHostApplicationLifetime lifetime, ILogger<TelemetryWorker> log) : BackgroundService
+    IHostApplicationLifetime lifetime, ILogger<TelemetryWorker> log, ChangeTracker changes,
+    StorageOperationReporter operations) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -115,15 +116,21 @@ internal sealed class TelemetryWorker(WorkerSettings settings, IEnumerable<IMess
 
             if (mapped is not null)
             {
-                var result = await writer.WriteAsync(mapped.Point, cancellationToken);
-                if (!result.Succeeded)
+                if (!mapped.CheckpointOnly)
                 {
-                    failed.TrySetResult(result.Reason);
-                    return;
+                    var result = await writer.WriteAsync(mapped.Point, cancellationToken);
+                    await operations.ObserveAsync(result, cancellationToken);
+                    if (!result.Succeeded)
+                    {
+                        failed.TrySetResult(result.Reason);
+                        return;
+                    }
                 }
+                await changes.SaveAsync(mapped, cancellationToken);
                 mapper.Written(mapped);
-                log.LogDebug("Messpunkt für {Source}, Lauf {Run}, Modellzeit {ModelTime} gespeichert.",
-                    mapped.Source, mapped.RunId, mapped.Point.ModelTime);
+                if (!mapped.CheckpointOnly)
+                    log.LogDebug("Telemetrie für {Source}, Lauf {Run}, Modellzeit {ModelTime} gespeichert.",
+                        mapped.Source, mapped.RunId, mapped.Point.ModelTime);
             }
             await args.AcknowledgeAsync(cancellationToken);
         }

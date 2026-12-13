@@ -13,7 +13,37 @@ internal sealed class WeatherHistoryReader(HttpClient http, IConfiguration confi
     private readonly QuerySettings? _settings = QuerySettings.Load(config);
     public bool IsConfigured => _settings is not null;
 
-    public async IAsyncEnumerable<WeatherExportPoint> ReadAsync(WeatherExportFilter filter,
+    public IAsyncEnumerable<HistoryChange> ReadChangesAsync(WeatherExportFilter filter, CancellationToken cancellationToken)
+    {
+        var settings = _settings ?? throw new InvalidOperationException("Wetterexport nicht konfiguriert.");
+        return HistoryChanges.ReadAsync(http, settings.QueryUrl, settings.Token, settings.Bucket, "weather_changes",
+            new(filter.MasterSession, filter.RunId), filter.From, filter.To, "location", filter.Location, cancellationToken);
+    }
+
+    public IAsyncEnumerable<WeatherExportPoint> ReadAsync(WeatherExportFilter filter, CancellationToken cancellationToken) =>
+        ReadAsync(filter, null, cancellationToken);
+
+    public async IAsyncEnumerable<WeatherHistorySource> ListAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var settings = _settings ?? throw new InvalidOperationException("Wetterhistorie nicht konfiguriert.");
+        var flux = $$"""
+            from(bucket: "{{settings.Bucket}}")
+                |> range(start: time(v: "{{WeatherExportFilter.Earliest}}"), stop: time(v: "{{WeatherExportFilter.Latest}}"))
+                |> filter(fn: (r) => r._measurement == "weather" and r._field == "message_id")
+                |> last()
+                |> keep(columns: ["_time", "master_session", "run_id", "location"])
+            """;
+        await foreach (var row in PvHistoryReader.QueryAsync(http, settings.QueryUrl, settings.Token, flux, cancellationToken))
+        {
+            if (!PvRun.TryParse($"{row.GetValueOrDefault("master_session")}:{row.GetValueOrDefault("run_id")}", out var run) ||
+                row.GetValueOrDefault("location") is not { } location || !WeatherExportFilter.ValidLocation(location) ||
+                !WeatherExportFilter.TryUtc(row.GetValueOrDefault("_time") ?? "", out var time))
+                throw new FormatException("Ungültiger Wetterstandort oder Simulationslauf.");
+            yield return new(run.Id, location, time);
+        }
+    }
+
+    public async IAsyncEnumerable<WeatherExportPoint> ReadAsync(WeatherExportFilter filter, int? limit,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var settings = _settings ?? throw new InvalidOperationException("Wetterexport nicht konfiguriert.");
@@ -26,6 +56,8 @@ internal sealed class WeatherHistoryReader(HttpClient http, IConfiguration confi
                 |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
                 |> keep(columns: [{{ColumnList}}])
             """);
+        if (limit is { } count)
+            flux += FormattableString.Invariant($"\n|> sort(columns: [\"_time\"]) |> limit(n: {count})");
         using var request = new HttpRequestMessage(HttpMethod.Post, settings.QueryUrl)
         {
             Content = JsonContent.Create(new { query = flux, dialect = new { annotations = Array.Empty<string>(), header = true } })
@@ -70,6 +102,7 @@ internal sealed class WeatherHistoryReader(HttpClient http, IConfiguration confi
     {
         string Value(int position) => fields[indexes[position]];
         if (!WeatherExportFilter.TryUtc(Value(0), out var time) || !WeatherExportFilter.ValidLocation(Value(1)) ||
+            filter.Location is not null && Value(1) != filter.Location ||
             !WeatherExportFilter.TryUtc(Value(2).Replace("+00:00", "Z", StringComparison.Ordinal), out var modelHour) ||
             Value(3).Length is 0 or > 100 || !long.TryParse(Value(4), NumberStyles.None, CultureInfo.InvariantCulture, out var seq) ||
             seq <= 0 || !TryNumber(Value(5), out var temperature) || !TryNumber(Value(6), out var irradiation) ||
