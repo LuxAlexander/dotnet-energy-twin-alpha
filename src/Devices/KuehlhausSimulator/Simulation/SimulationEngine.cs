@@ -22,7 +22,7 @@ public sealed partial class SimulationEngine
     private readonly AutoModeController _autoMode;
     private readonly ConsoleRenderer _renderer;
     private readonly InputHandler _input;
-    private readonly StepScheduler _scheduler;
+    private StepScheduler _scheduler;
     private readonly KuehlhausModbus? _modbus;
     private readonly WeatherFeed? _weather;
 
@@ -67,6 +67,12 @@ public sealed partial class SimulationEngine
 
     /// <summary>Lauf (Neustart im Master), zu dem <see cref="SimulationTime"/> gehört.</summary>
     public int RunId => _scheduler.RunId;
+
+    /// <summary>
+    /// Master-Sitzung, mit der <see cref="SimulationTime"/> berechnet wurde. Zusammen mit <see cref="RunId"/> die
+    /// Laufkennung des dargestellten Zustands; <c>null</c> bis zum ersten Schritt.
+    /// </summary>
+    public Guid? MasterSession { get; private set; }
 
     public bool IsAutoMode { get; private set; } = true;
     public bool IsRunning { get; private set; } = true;
@@ -171,7 +177,7 @@ public sealed partial class SimulationEngine
                 if (_modbus is not null)
                 {
                     _modbus.ProcessCommands();
-                    _modbus.Publish(SimulationTime, RunId);
+                    _modbus.Publish(SimulationTime, RunId, MasterSession);
                 }
 
                 // Interaktiv sofort neu zeichnen; umgeleitet (Protokoll) nur im festen Takt.
@@ -214,18 +220,31 @@ public sealed partial class SimulationEngine
         if (!Time.HasTime)
             return false;
 
+        // Sitzung, Lauf und Zeit gehören zum selben Modellstand. Die Zeitquelle liefert sie getrennt; ändert sich
+        // zwischen den Abfragen etwas, diesen Durchlauf auslassen und beim nächsten neu lesen.
+        var masterSession = Time.MasterSession;
+        var runId = Time.Clock.RunId;
         // Standalone beginnt genau bei --start (die lokale Uhr läuft seit dem Programmstart schon),
         // die fehlenden Schritte werden beim nächsten Durchlauf nachgeholt.
         var clockNow = _scheduler.ModelTime is null && Time.IsStandalone ? Config.TimeSync.StandaloneStart : Time.Clock.Now;
-        var update = _scheduler.Update(clockNow, Time.Clock.RunId);
+        if (masterSession is null || runId == 0 || clockNow == DateTime.MinValue ||
+            runId != Time.Clock.RunId || masterSession != Time.MasterSession)
+            return false;
+
+        // Neuer Master-Prozess: Er beginnt wieder bei Lauf 1, der Scheduler sähe sonst keinen Neustart.
+        bool newMaster = MasterSession is { } previous && previous != masterSession;
+        if (newMaster)
+            _scheduler = new StepScheduler(Config.Step);
+
+        var update = _scheduler.Update(clockNow, runId);
         switch (update.Kind)
         {
             case StepUpdateKind.Started:
-                await StartRunAsync(update.ModelTime, "Erste Zeit empfangen", logger, cancellationToken);
+                await StartRunAsync(update.ModelTime, masterSession.Value, "Erste Zeit empfangen", logger, cancellationToken);
                 return true;
 
             case StepUpdateKind.Restarted:
-                await StartRunAsync(update.ModelTime, "Neustart durch den Master", logger, cancellationToken);
+                await StartRunAsync(update.ModelTime, masterSession.Value, "Neustart durch den Master", logger, cancellationToken);
                 return true;
         }
 
@@ -241,6 +260,7 @@ public sealed partial class SimulationEngine
                 _autoMode.Step(stepStart, Config.Step);
 
             _room.Update(Config.Step, outsideC);
+            MasterSession = masterSession;
             SimulationTime = stepStart + Config.Step;
 
             await logger.WriteAsync(SimulationTime.Value, RunId, IsAutoMode, _room, OutsideSource, cancellationToken);
@@ -252,8 +272,10 @@ public sealed partial class SimulationEngine
     }
 
     /// <summary>Erste Zeit oder neuer Lauf: Modellzeit setzen, Dauer neu rechnen, Startzeile schreiben.</summary>
-    private async Task StartRunAsync(DateTime modelTime, string reason, CsvLogger logger, CancellationToken cancellationToken)
+    private async Task StartRunAsync(DateTime modelTime, Guid masterSession, string reason, CsvLogger logger,
+        CancellationToken cancellationToken)
     {
+        MasterSession = masterSession;
         SimulationTime = modelTime;
         if (Config.Duration is { } duration)
             _endTime = modelTime + duration;

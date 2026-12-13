@@ -1,6 +1,6 @@
-# Zeitreihenvertrag LB05 – PV und Wetter
+# Zeitreihenvertrag LB05 – Messwerte der vier Pflichtgeräte und des Wetters
 
-**Status:** Gemeinsame Schnittstelle am 2026-12-13 abgestimmt. PV und DC-Ladesäule sind über sie im Testbucket geprüft. Batterie, Kühlhaus und Produktivbetrieb bleiben offen.
+**Status:** Gemeinsame Schnittstelle am 2026-12-13 abgestimmt. PV und DC-Ladesäule sind über sie im Testbucket geprüft. Batteriespeicher und Kühlhaus sind umgesetzt; ihre Prüfung im Testbucket und der Produktivbetrieb bleiben offen.
 
 ## Teamentscheidungen vom 2026-12-13
 
@@ -28,7 +28,7 @@ Die gemeinsame Erweiterung schließt an den bisherigen Bereich an; bereits beleg
 
 Ein Gerät ohne gültige Werte in 50–59 gilt als Altgerät: live sichtbar, ohne LB05-Historisierung. Abnahme: Master A, Lauf 1 → Master B, Lauf 1, während das Gateway weiterliest; kein Wert aus A landet in B.
 
-**Umsetzung (2026-12-13):** Bei der Umsetzung zeigte sich, dass die Zähler allein nicht genügen. Das Gateway liest 58 und 59 erst nach den Daten, ein Schreibvorgang, der vollständig während der Lesung abläuft, bliebe unentdeckt. Deshalb schreibt `ModbusDeviceServer` jeden Stand zusätzlich unter der internen Sperre, unter der EasyModbus eine Leseanfrage beantwortet. Damit ist jede Lesung von 0–59 vollständig; die Zähler bleiben als Kontrolle und für Geräte ohne diese Zusage. Der Zähler wächst bei jeder Änderung des Registerinhalts, auch bei gleicher Modellzeit. Die Guid steht in Textreihenfolge in 50–57, je Register das höherwertige Byte zuerst. Das Gateway übernimmt die Kennung als optionale Felder `masterSession` und `messageId` ([Nachrichtenvertrag §3](Nachrichtenvertrag-LB03.md#3-messwertnachricht)). PV und DC-Ladesäule liefern die Laufkennung; Batterie und Kühlhaus folgen.
+**Umsetzung (2026-12-13):** Bei der Umsetzung zeigte sich, dass die Zähler allein nicht genügen. Das Gateway liest 58 und 59 erst nach den Daten, ein Schreibvorgang, der vollständig während der Lesung abläuft, bliebe unentdeckt. Deshalb schreibt `ModbusDeviceServer` jeden Stand zusätzlich unter der internen Sperre, unter der EasyModbus eine Leseanfrage beantwortet. Damit ist jede Lesung von 0–59 vollständig; die Zähler bleiben als Kontrolle und für Geräte ohne diese Zusage. Der Zähler wächst bei jeder Änderung des Registerinhalts, auch bei gleicher Modellzeit. Die Guid steht in Textreihenfolge in 50–57, je Register das höherwertige Byte zuerst. Das Gateway übernimmt die Kennung als optionale Felder `masterSession` und `messageId` ([Nachrichtenvertrag §3](Nachrichtenvertrag-LB03.md#3-messwertnachricht)). PV, DC-Ladesäule, Batteriespeicher und Kühlhaus liefern die Laufkennung.
 
 ## Bestätigte Anforderungen und Entscheidungen
 
@@ -60,6 +60,12 @@ Ein Gerät ohne gültige Werte in 50–59 gilt als Altgerät: live sichtbar, ohn
 
 | DC-Ladesäule | Wie viel Energie hat die Säule im gewählten Zeitraum aus dem Netz bezogen? | `wirkleistung` (kW, positiv = Aufnahme), `kumulierte_energie` (kWh) |
 | DC-Ladesäule | Warum wurde langsamer geladen als möglich oder ein Fahrzeug abgewiesen? | `leistungsgrenze_der_saeule` (kW), je Ladepunkt `punkt_n_zustand`, `punkt_n_leistung` (kW), `punkt_n_soc` (%), `punkt_n_temperatur` (°C), dazu `warteschlange`, `abgewiesene_fahrzeuge` (Fahrzeuge), `betriebszustand` und `fehlercode` (Codes ohne Einheit) |
+
+| Batteriespeicher | Wie viel Energie hat der Speicher im gewählten Zeitraum geladen und entladen? | `wirkleistung` (kW, positiv = Laden), `kumulierte_energie` und `entladene_energie` (kWh) |
+| Batteriespeicher | Warum wurde weniger geladen oder entladen als vorgegeben? | `ladezustand_soc` (%), `temperatur` (°C), `leistungssollwert` (kW), `betriebsmodus`, `geraetezustand`, `betriebszustand` und `fehlercode` (Codes ohne Einheit), `vollzyklen`, `kapazitaet` (kWh), `max_ladeleistung` und `max_entladeleistung` (kW), `soc_minimum` und `soc_maximum` (%) |
+
+| Kühlhaus | Wie viel elektrische Energie hat der Kühlraum im gewählten Zeitraum aufgenommen? | `wirkleistung` (kW, positiv = Aufnahme), `kumulierte_energie` (kWh), `laufzeit` (h) |
+| Kühlhaus | Warum lief der Kompressor länger als erwartet? | `raumtemperatur`, `solltemperatur` und `aussentemperatur` (°C), `tuer`, `kompressor`, `betriebszustand` und `fehlercode` (Codes ohne Einheit), `kaelteleistung` (kW) |
 
 Tempo und Modbus-Schreibdiagnose gehören nicht zur PV-Verlaufsauswahl; Wind, Niederschlag, Bewölkung und Sonnenhöhe nicht zur ersten Wetterauswahl. Geräte-ID, Simulationszeit, Sequenz und Qualität gehören unabhängig von der Messwertauswahl zum Geräteschema.
 
@@ -118,6 +124,102 @@ Umgesetzt in `DeviceMessageMapper` und `ChargerFieldMap` ([TelemetryPersistence]
 **Wiederholte Läufe:** Frühere Läufe bleiben erhalten. Ein neuer Lauf (`run_id`) oder ein neuer Master-Prozess (`master_session`) schreibt in eine eigene Reihe, auch bei gleichem virtuellen Zeitraum. Eine eindeutige Auswertung filtert deshalb immer auf `master_session` und `run_id`; Beispiel in [`query.flux`](../verification/lb05-charger/query.flux).
 
 **Abfragezeitraum:** `range()` in virtueller Zeit wählen, also den Zeitraum des Laufs, nicht die Wanduhr. Der Lauf beginnt beim Startzeitpunkt des Masters (`--start`).
+
+### Feldliste Batteriespeicher
+
+Festgelegt am 2026-12-13 von Dominik Zach (Frage 24). Quelle ist der [Registerplan des Batteriespeichers](../../src/Devices/BatterySimulator/README.md#modbus-registerplan); die Schlüssel sind die stabilen `key`-Werte aus dem [Nachrichtenvertrag](Nachrichtenvertrag-LB03.md) (§3.2).
+
+| Schlüssel | Register | Einheit | Art | Begründung |
+|---|---|---|---|---|
+| `wirkleistung` | 4–5 | kW | Momentanwert | Positiv laden, negativ entladen; Grundlage für Lastgang und Energiebilanz |
+| `kumulierte_energie` | 6–7 | kWh | Zähler | Geladene Energie seit Programmstart (Kopfzähler) |
+| `entladene_energie` | 29–30 | kWh | Zähler | Abgegebene Energie; getrennt vom Ladezähler, sonst keine Bilanz |
+| `ladezustand_soc` | 23–24 | % | Momentanwert | Erklärt Lade-/Entladegrenzen und Taper |
+| `temperatur` | 25–26 | °C | Momentanwert | Derating ab 45 °C, Abschaltung ab 60 °C |
+| `vollzyklen` | 31–32 | – | Zähler | Alterung und Vergleichbarkeit von Läufen |
+| `kapazitaet` | 33–34 | kWh | Konfiguration | Ordnet SOC und Energie ein |
+| `max_ladeleistung` | 35–36 | kW | Konfiguration | Erklärt Leistungsgrenzen |
+| `max_entladeleistung` | 37–38 | kW | Konfiguration | Erklärt Leistungsgrenzen |
+| `soc_minimum` | 39–40 | % | Konfiguration | Erklärt, warum nicht weiter entladen wird |
+| `soc_maximum` | 41–42 | % | Konfiguration | Erklärt, warum nicht weiter geladen wird |
+| `leistungssollwert` | 20–21 | kW | Sollwert | Zeigt manuellen Eingriff; Änderung in der Pause ist ein Ereignis, kein Messpunkt |
+| `betriebsmodus` | 22 | Code | Zustand | 0 Auto, 1 Manuell |
+| `geraetezustand` | 43 | Code | Zustand | 0 aus, 1 Bereitschaft, 2 lädt, 3 entlädt, 4 Störung, 5 Abkühlung |
+| `betriebszustand` | 2 | Code | Zustand | Gemeinsamer Kopfzustand |
+| `fehlercode` | 3 | Code | Zustand | 0 keiner, 1 Not-Aus, 2 Überhitzung, 3 Abkühlung |
+
+**Nicht gespeichert:**
+
+- `geladene_energie` (27–28): identisch mit dem Kopfzähler `kumulierte_energie`; doppelte Speicherung vermeiden.
+- `ein_aus` (16), `fehler_zuruecksetzen` (17), `letzter_schreibfehler` (18), `adresse_des_letzten_schreibzugriffs` (19): Bedien- oder Modbus-Diagnose, kein Verlauf.
+- `tempo` (14–15), `simulation_laeuft` (13): beschreiben die Simulation, nicht das Gerät.
+
+#### Zählerbedeutung Batteriespeicher
+
+- `kumulierte_energie` (geladen) und `entladene_energie` zählen seit dem Start des Batterieprozesses. Ein Neustart des Prozesses setzt sie auf 0; ein Neustart im Master oder ein neuer Master-Prozess lässt sie weiterlaufen.
+- **Energie eines Laufs:** Innerhalb eines Laufs (`masterSession` + `runId`) erkennt man einen Abschnitt am sinkenden Zählerstand. Je Abschnitt zählt der letzte minus der erste gültige Stand; die Summe der Abschnitte ist die belegte Energie des Laufs. Energie vor dem ersten gespeicherten Punkt eines Abschnitts fehlt; die Abdeckung gilt dann als möglicherweise unvollständig.
+- **Einschränkung:** Der Speicher hat keine eigene Prozesskennung wie die PV (`pvSessionId`). Ein Neustart wird nur am sinkenden Zählerstand erkannt. Liegt der neue Stand beim ersten gespeicherten Punkt schon über dem alten, bleibt der Neustart unerkannt. Reicht das nicht, bekommt der Speicher eine eigene Prozesskennung im Registerplan.
+- Bei `uncertain/stale` oder `bad/masterLost` steht der Zähler. Ein solcher Stand ist kein bestätigter Endstand (siehe Gerätequalität).
+
+#### InfluxDB-Abbildung Batteriespeicher
+
+Umgesetzt in `DeviceMessageMapper` und `BatteryFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Ein Nachweis über den vollständigen Datenweg steht noch aus.
+
+| Element | Festlegung | Begründung |
+|---|---|---|
+| Bucket | Vorgesehen `Live-Sim-Data` ohne Löschfrist; bis zur Freigabe des Produktivbuckets ein separater Testbucket | Läufe sollen dauerhaft abfragbar bleiben. Eine Aufbewahrungsfrist misst InfluxDB an der realen Uhr, nicht an der Modellzeit |
+| Measurement | `battery` | Je Gerätetyp ein Measurement; zusammengehörige Werte eines Gerätestands stehen in einem Punkt |
+| Tags | `device_id`, `master_session` (GUID ohne Bindestriche), `run_id` | Wenige, stabile Werte, nach denen gefiltert wird. Sitzung und Lauf trennen wiederholte Läufe über denselben virtuellen Zeitraum |
+| Fields | Feldliste oben; Float für Leistung, Energie, SOC, Temperatur und Konfiguration; Integer für Codes und Modus; dazu `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text) | Messwerte ändern sich mit jedem Punkt. `seq`, `message_id` und Qualität wären als Tag bei jeder Nachricht eine neue Reihe |
+| Einheiten | fest im Schema (Tabelle oben), nicht im Punkt; der Mapper lehnt Nachrichten mit abweichender Einheit ab | Eine Einheit je Feld; eine stille Umstellung würde alte und neue Werte vermischen |
+| Zeitstempel | `simTimeEpoch` der Nachricht, also die Modellzeit des gelesenen Gerätestands, als UTC; Auflösung ganze Sekunden, geschrieben mit Präzision Nanosekunden | Die Abfrage läuft über die virtuelle Zeit. Die reale Abfragezeit `polledAtUtc` wird nicht gespeichert |
+| Wiederempfang | gleiche Identität (Measurement + Tags + Zeitstempel), InfluxDB überschreibt idempotent | Wiederzustellung und Worker-Neustart erzeugen keinen zweiten Punkt |
+| Wiederholte Läufe | `master_session` + `run_id` trennen Läufe | Ein neuer Lauf oder Master-Prozess schreibt in eine eigene Reihe, auch bei gleichem virtuellen Zeitraum |
+
+### Feldliste Kühlhaus
+
+Festgelegt am 2026-12-13 von Dominik Zach (Frage 24). Quelle ist der [Registerplan des Kühlhauses](../../src/Devices/KuehlhausSimulator/README.md#registerplan); die Schlüssel sind die stabilen `key`-Werte aus dem [Nachrichtenvertrag](Nachrichtenvertrag-LB03.md) (§3.2). Der Gerätetyp im MQTT-Umschlag ist `IndustrialConsumer`, nicht `Kuehlhaus`.
+
+| Schlüssel | Register | Einheit | Art | Begründung |
+|---|---|---|---|---|
+| `wirkleistung` | 4–5 | kW | Momentanwert | Elektrische Aufnahme; Lastgang und Energiebilanz |
+| `kumulierte_energie` | 6–7 | kWh | Zähler | Aufgenommene elektrische Energie seit Programmstart |
+| `solltemperatur` | 20–21 | °C | Sollwert | Erklärt Regelverhalten; Änderung in der Pause ist ein Ereignis |
+| `tuer` | 22 | Code | Zustand | 0 zu, 1 offen; offene Tür erklärt Wärmeeintrag |
+| `raumtemperatur` | 23–24 | °C | Momentanwert | Kernzustand des Kühlraums |
+| `aussentemperatur` | 25–26 | °C | Momentanwert | Vom Gerät gesehene Außentemperatur, nicht das Wettermodell |
+| `kompressor` | 27 | Code | Zustand | 0 aus, 1 läuft |
+| `kaelteleistung` | 28–29 | kW | Momentanwert | Thermische Leistung; elektrische Leistung steht im Kopf |
+| `laufzeit` | 30–31 | h | Zähler | Kompressorlaufzeit seit Programmstart |
+| `betriebszustand` | 2 | Code | Zustand | Gemeinsamer Kopfzustand |
+| `fehlercode` | 3 | Code | Zustand | 1 Kompressorausfall, 2 Übertemperatur |
+
+**Nicht gespeichert:**
+
+- `ein_aus` (16), `fehler_zuruecksetzen` (17), `letzter_schreibfehler` (18), `adresse_des_letzten_schreibzugriffs` (19): Bedien- oder Modbus-Diagnose.
+- `tempo` (14–15), `simulation_laeuft` (13): Simulationsmetadaten.
+
+#### Zählerbedeutung Kühlhaus
+
+- `kumulierte_energie` und `laufzeit` zählen seit dem Start des Kühlhausprozesses. Ein Neustart des Prozesses setzt sie auf 0; ein Neustart im Master oder ein neuer Master-Prozess lässt sie weiterlaufen.
+- **Energie eines Laufs:** Innerhalb eines Laufs (`masterSession` + `runId`) erkennt man einen Abschnitt am sinkenden Zählerstand. Je Abschnitt zählt der letzte minus der erste gültige Stand; die Summe der Abschnitte ist die belegte Energie des Laufs. Energie vor dem ersten gespeicherten Punkt eines Abschnitts fehlt; die Abdeckung gilt dann als möglicherweise unvollständig.
+- **Einschränkung:** Das Kühlhaus hat keine eigene Prozesskennung wie die PV (`pvSessionId`). Ein Neustart wird nur am sinkenden Zählerstand erkannt. Liegt der neue Stand beim ersten gespeicherten Punkt schon über dem alten, bleibt der Neustart unerkannt. Reicht das nicht, bekommt das Kühlhaus eine eigene Prozesskennung im Registerplan.
+- Bei `uncertain/stale` oder `bad/masterLost` steht der Zähler. Ein solcher Stand ist kein bestätigter Endstand (siehe Gerätequalität).
+
+#### InfluxDB-Abbildung Kühlhaus
+
+Umgesetzt in `DeviceMessageMapper` und `KuehlhausFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)). Ein Nachweis über den vollständigen Datenweg steht noch aus.
+
+| Element | Festlegung | Begründung |
+|---|---|---|
+| Bucket | Vorgesehen `Live-Sim-Data` ohne Löschfrist; bis zur Freigabe des Produktivbuckets ein separater Testbucket | Läufe sollen dauerhaft abfragbar bleiben. Eine Aufbewahrungsfrist misst InfluxDB an der realen Uhr, nicht an der Modellzeit |
+| Measurement | `cold_room` | Je Gerätetyp ein Measurement; zusammengehörige Werte eines Gerätestands stehen in einem Punkt |
+| Tags | `device_id`, `master_session` (GUID ohne Bindestriche), `run_id` | Wenige, stabile Werte, nach denen gefiltert wird. Sitzung und Lauf trennen wiederholte Läufe über denselben virtuellen Zeitraum |
+| Fields | Feldliste oben; Float für Leistung, Energie, Temperaturen und Laufzeit; Integer für Tür, Kompressor und Codes; dazu `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text) | Messwerte ändern sich mit jedem Punkt. `seq`, `message_id` und Qualität wären als Tag bei jeder Nachricht eine neue Reihe |
+| Einheiten | fest im Schema (Tabelle oben), nicht im Punkt; der Mapper lehnt Nachrichten mit abweichender Einheit ab | Eine Einheit je Feld; eine stille Umstellung würde alte und neue Werte vermischen |
+| Zeitstempel | `simTimeEpoch` der Nachricht, also die Modellzeit des gelesenen Gerätestands, als UTC; Auflösung ganze Sekunden, geschrieben mit Präzision Nanosekunden | Die Abfrage läuft über die virtuelle Zeit. Die reale Abfragezeit `polledAtUtc` wird nicht gespeichert |
+| Wiederempfang | gleiche Identität (Measurement + Tags + Zeitstempel), InfluxDB überschreibt idempotent | Wiederzustellung und Worker-Neustart erzeugen keinen zweiten Punkt |
+| Wiederholte Läufe | `master_session` + `run_id` trennen Läufe | Ein neuer Lauf oder Master-Prozess schreibt in eine eigene Reihe, auch bei gleichem virtuellen Zeitraum |
 
 **Arbeitsteilung (abgestimmt, Frage 24):** Alexanders erste Etappe definiert und prüft fachliche Messwerte nur für PV und Wetter. Der gemeinsame Nachrichtenrahmen und der Persistenzdienst sollen zusätzliche gerätespezifische Zuordnungen aufnehmen können, ohne ungeprüft sämtliche Register zu speichern. Die verantwortlichen Teammitglieder wählen und begründen die Messwerte für Batterie, DC-Ladesäule und Kühlhaus separat. Die LB05-Teamabnahme bleibt offen, bis alle vier Pflichtgeräte nachweislich in InfluxDB ankommen; Wetter ersetzt kein Pflichtgerät.
 

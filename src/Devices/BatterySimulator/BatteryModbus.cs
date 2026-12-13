@@ -95,7 +95,8 @@ public sealed class BatteryModbus : IDisposable
     }
 
     /// <summary>Veröffentlicht den zuletzt berechneten Zustand; auch in der Pause aufrufen.</summary>
-    public void Publish(DateTime? modelTime, int runId)
+    /// <param name="masterSession">Master-Sitzung, mit der der Zustand berechnet wurde (Register 50–57); <c>null</c> vor dem ersten Schritt.</param>
+    public void Publish(DateTime? modelTime, int runId, Guid? masterSession = null)
     {
         var state = _battery.State switch
         {
@@ -108,7 +109,11 @@ public sealed class BatteryModbus : IDisposable
         // Fehlercode: 0 keiner, 1 Not-Aus, 2 Überhitzung, 3 Abkühlung nach Überhitzung (ohne aktive Störung)
         ushort error = _battery.State == DeviceState.Cooldown ? (ushort)3 : (ushort)_battery.ActiveFault;
 
-        var header = new HeaderValues(state, error, _battery.ActualKW, _battery.ChargedKWh, _battery.IsOn, modelTime, runId);
+        // Nur eine zum Stand passende Master-Sitzung veröffentlichen; standalone bleibt 50–59 leer.
+        var session = !_time.IsStandalone && _time.MasterSession == masterSession && _time.Clock.RunId == runId
+            ? masterSession : null;
+
+        var header = new HeaderValues(state, error, _battery.ActualKW, _battery.ChargedKWh, _battery.IsOn, modelTime, runId, session);
         var config = _battery.Config;
 
         _server.Publish(header, _time, w =>

@@ -20,7 +20,7 @@ public sealed partial class Simulator
     private readonly DailyProfile _profile;
     private readonly ConsoleDashboard _dashboard = new();
     private readonly SimulatorOptions _options;
-    private readonly StepScheduler _scheduler;
+    private StepScheduler _scheduler;
     private readonly BatteryModbus? _modbus;
     private readonly WeatherFeed? _weather;
     private readonly ConcurrentQueue<Action> _pending = new();
@@ -35,7 +35,15 @@ public sealed partial class Simulator
     /// <summary>Virtuelle Zeit des dargestellten Zustands (nach dem letzten Schritt); <c>null</c> bis zur ersten Zeit.</summary>
     public DateTime? SimulationTime { get; private set; }
 
+    /// <summary>Lauf (Neustart im Master), zu dem <see cref="SimulationTime"/> gehört.</summary>
     public int RunId => _scheduler.RunId;
+
+    /// <summary>
+    /// Master-Sitzung, mit der <see cref="SimulationTime"/> berechnet wurde. Zusammen mit <see cref="RunId"/> die
+    /// Laufkennung des dargestellten Zustands; <c>null</c> bis zum ersten Schritt.
+    /// </summary>
+    public Guid? MasterSession { get; private set; }
+
     public double StepSeconds => _options.StepSeconds;
     public bool IsFinished => SimulationTime >= _endTime;
 
@@ -101,7 +109,7 @@ public sealed partial class Simulator
                 if (_modbus is not null)
                 {
                     _modbus.ProcessCommands();
-                    _modbus.Publish(SimulationTime, RunId);
+                    _modbus.Publish(SimulationTime, RunId, MasterSession);
                 }
 
                 if (interactive)
@@ -147,13 +155,28 @@ public sealed partial class Simulator
         if (!Time.HasTime)
             return false;
 
-        // Standalone beginnt genau bei --start (die lokale Uhr läuft seit dem Programmstart schon)
+        // Sitzung, Lauf und Zeit gehören zum selben Modellstand. Die Zeitquelle liefert sie getrennt; ändert sich
+        // zwischen den Abfragen etwas, diesen Durchlauf auslassen und beim nächsten neu lesen.
+        var masterSession = Time.MasterSession;
+        var runId = Time.Clock.RunId;
+        // Standalone beginnt genau bei --start (die lokale Uhr läuft seit dem Programmstart schon),
+        // die fehlenden Schritte werden beim nächsten Durchlauf nachgeholt.
         var clockNow = _scheduler.ModelTime is null && Time.IsStandalone ? _options.TimeSync.StandaloneStart : Time.Clock.Now;
-        var update = _scheduler.Update(clockNow, Time.Clock.RunId);
+        if (masterSession is null || runId == 0 || clockNow == DateTime.MinValue ||
+            runId != Time.Clock.RunId || masterSession != Time.MasterSession)
+            return false;
+
+        // Neuer Master-Prozess: Er beginnt wieder bei Lauf 1, der Scheduler sähe sonst keinen Neustart.
+        bool newMaster = MasterSession is { } previous && previous != masterSession;
+        if (newMaster)
+            _scheduler = new StepScheduler(_options.Step);
+
+        var update = _scheduler.Update(clockNow, runId);
 
         switch (update.Kind)
         {
             case StepUpdateKind.Started:
+                MasterSession = masterSession;
                 SimulationTime = update.ModelTime;
                 if (_options.DurationHours is { } hours)
                     _endTime = update.ModelTime + TimeSpan.FromHours(hours);
@@ -161,6 +184,7 @@ public sealed partial class Simulator
                 return true;
 
             case StepUpdateKind.Restarted:
+                MasterSession = masterSession;
                 SimulationTime = update.ModelTime;
                 Message = $"Neustart durch den Master: Lauf {RunId} ab {update.ModelTime.ToString("dd.MM.yyyy HH:mm", Culture)}.";
                 await logger.LogAsync(update.ModelTime, RunId, _battery, Mode, cancellationToken);
@@ -179,6 +203,7 @@ public sealed partial class Simulator
                 _battery.SetPower(_profile.GetSetpoint(new TimeSpan(stepStart.Hour, stepStart.Minute, stepStart.Second)));
 
             _battery.Update(_options.Step);
+            MasterSession = masterSession;
             SimulationTime = stepStart + _options.Step;
             await logger.LogAsync(SimulationTime.Value, RunId, _battery, Mode, cancellationToken);
         }

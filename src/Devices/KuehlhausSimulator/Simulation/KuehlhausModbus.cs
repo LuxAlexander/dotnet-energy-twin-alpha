@@ -79,7 +79,8 @@ public sealed class KuehlhausModbus : IDisposable
     }
 
     /// <summary>Veröffentlicht den aktuellen Zustand; auch in der Pause aufrufen, damit Zeitstatus und Sollwerte stimmen.</summary>
-    public void Publish(DateTime? modelTime, int runId)
+    /// <param name="masterSession">Master-Sitzung, mit der der Zustand berechnet wurde (Register 50–57); <c>null</c> vor dem ersten Schritt.</param>
+    public void Publish(DateTime? modelTime, int runId, Guid? masterSession = null)
     {
         ushort errorCode = _room.ActiveFault switch
         {
@@ -93,7 +94,11 @@ public sealed class KuehlhausModbus : IDisposable
             : _room.CompressorOn ? OperatingState.Running
             : OperatingState.Standby;
 
-        var header = new HeaderValues(state, errorCode, _room.ElectricPowerKW, _room.EnergyKWh, _room.IsOn, modelTime, runId);
+        // Nur eine zum Stand passende Master-Sitzung veröffentlichen; standalone bleibt 50–59 leer.
+        var session = !_time.IsStandalone && _time.MasterSession == masterSession && _time.Clock.RunId == runId
+            ? masterSession : null;
+
+        var header = new HeaderValues(state, errorCode, _room.ElectricPowerKW, _room.EnergyKWh, _room.IsOn, modelTime, runId, session);
 
         _server.Publish(header, _time, writer =>
         {

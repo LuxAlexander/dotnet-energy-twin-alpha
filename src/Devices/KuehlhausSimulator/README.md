@@ -294,6 +294,14 @@ Besonderheiten des Kühlhauses:
 - **Ein/Aus (16)** wirkt wie `O`: Aus setzt die elektrische Leistung sofort auf 0.
 - **Fehler zurücksetzen (17)** wirkt wie `R`; der Übertemperatur-Alarm wird nur unter −12 °C quittiert.
 - **Master getrennt:** Register bleiben lesbar, Zeitstatus = 3, Modellzeit und alle Werte stehen (letzter Zustand).
+- **Laufkennung (50–59, LB05):** Das Kühlhaus schreibt die Master-Sitzung, mit der es den Zustand berechnet hat, in
+  50–57 und den Stand-Zähler in 58 und 59 ([Modbus.Contracts](../../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05)).
+  Eine Lesung von 0–59 in einer Anfrage zeigt immer einen vollständigen Stand. Vor dem ersten Schritt und im
+  Standalone-Betrieb stehen in 50–59 Nullen; solche Nachrichten bleiben live sichtbar, werden aber nicht historisiert.
+  Einen neuen Master-Prozess erkennt es an der geänderten Sitzung und startet die Schrittplanung neu.
+- **Historisierung (LB05):** Welche Register in InfluxDB gespeichert werden, wie die Zähler auszuwerten sind und warum
+  das Measurement `cold_room` heißt, steht in der [Feldliste Kühlhaus](../../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-kühlhaus).
+  Der Gerätetyp im MQTT-Umschlag ist `IndustrialConsumer`, nicht `Kuehlhaus`.
 - Fehlerverhalten der Bibliothek: siehe `src/Devices/DualPortCharger/README.md`, Abschnitt „Fehlerverhalten bei
   Schreibzugriffen“.
 

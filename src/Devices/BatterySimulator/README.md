@@ -208,6 +208,8 @@ Auf den Sollwert wird ein Zufallsfaktor von ±10 % gelegt, der alle 5 Simulation
 fälligen festen Schritte (`--step`, Standard 60 s); das Gerät zählt die Zeit nicht selbst hoch. Bei Tempo 600
 entspricht eine Realsekunde zehn Modellschritten à 60 s. Pause und Master-Verlust halten die Modellzeit an;
 Modbus bleibt erreichbar. Ein neuer Master-Lauf ändert die Zeit, erhält aber SOC, Temperatur und Zähler.
+Einen neuen Master-Prozess erkennt der Speicher an der geänderten Master-Sitzung; er startet die Schrittplanung
+neu und behält ebenfalls seinen Zustand.
 
 ## CSV-Verlauf
 
@@ -380,6 +382,12 @@ Besonderheiten des Batteriespeichers:
   alles außerhalb wird abgelehnt (Register 18 = 2), kein stilles Begrenzen. Ein Schreibzugriff schaltet in den Modus **Manuell**
   (im Auto-Modus würde das Tagesprofil den Wert sofort wieder überschreiben). Zurück in Auto: Register 22 = 0.
 - **Ein/Aus (16):** wie Taste `E`; Aus setzt den Sollwert auf 0. **Fehler zurücksetzen (17):** wie Taste `R`.
+- **Laufkennung (50–59, LB05):** Der Speicher schreibt die Master-Sitzung, mit der er den Zustand berechnet hat, in
+  50–57 und den Stand-Zähler in 58 und 59 ([Modbus.Contracts](../../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05)).
+  Eine Lesung von 0–59 in einer Anfrage zeigt immer einen vollständigen Stand. Vor dem ersten Schritt und im
+  Standalone-Betrieb stehen in 50–59 Nullen; solche Nachrichten bleiben live sichtbar, werden aber nicht historisiert.
+- **Historisierung (LB05):** Welche Register in InfluxDB gespeichert werden, wie die Zähler auszuwerten sind und warum
+  das Measurement `battery` heißt, steht in der [Feldliste Batteriespeicher](../../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-batteriespeicher).
 - Fehlerverhalten bei Schreibzugriffen: siehe `src/Devices/DualPortCharger/README.md`, Abschnitt „Fehlerverhalten bei Schreibzugriffen“.
 
 ### CSV

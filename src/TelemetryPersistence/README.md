@@ -1,6 +1,6 @@
 # TelemetryPersistence – LB05-Wetterpilot
 
-Eigenständig startbarer .NET-10-Dienst. Er empfängt Wetter- und Gerätetelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für PV und DC-Ladesäule gespeichert. Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
+Eigenständig startbarer .NET-10-Dienst. Er empfängt Wetter- und Gerätetelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für PV, DC-Ladesäule, Batteriespeicher und Kühlhaus gespeichert. Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
 
 ## Starten
 
@@ -37,6 +37,8 @@ Remove-Item Env:ENERGYTWIN_INFLUX_TOKEN
 - **Punkt:** Tags `device_id`, `master_session` (GUID ohne Bindestriche), `run_id`. Gemeinsame Fields `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text). Zeitstempel ist `simTimeEpoch` (Modellzeit) in UTC.
 - **DC-Ladesäule:** `ChargerFieldMap` schreibt das Measurement `charger` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule): Leistungen, Energie, Temperaturen und SOC als Float, Zustände, Codes und Fahrzeugzahlen als Integer. Der SOC eines Ladepunkts wird nur bei angestecktem Fahrzeug gespeichert. Schlüssel oder Einheit, die nicht zur Feldliste passen, weisen die Nachricht als ungültig zurück.
 - **PV:** `PvFieldMap` schreibt das Measurement `pv` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#messwertauswahl). `abschnittsenergie` ist ein kumulativer kWh-Zähler je Master-Lauf und PV-Prozess, kein Einzelintervall. Das zusätzliche Tag `pv_session` trennt Prozessabschnitte auch bei identischer Modellzeit. Ohne PV-Prozesskennung wird kein Punkt geschrieben. Änderungen in der Pause bleiben live sichtbar, werden aber ohne den noch offenen Ereignisstrom nicht separat gespeichert.
+- **Batteriespeicher:** `BatteryFieldMap` schreibt das Measurement `battery` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-batteriespeicher): Leistung, geladene und entladene Energie, SOC, Temperatur, Vollzyklen und Konfiguration als Float, Modus, Zustände und Fehlercode als Integer. `kumulierte_energie` ist der geladene Zähler; die entladene Energie steht getrennt in `entladene_energie`.
+- **Kühlhaus:** `KuehlhausFieldMap` schreibt das Measurement `cold_room` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-kühlhaus). Der Gerätetyp im MQTT-Umschlag ist `IndustrialConsumer` (Registerwert 5), nicht `Kuehlhaus`. Leistung, Energie, Temperaturen und Laufzeit sind Floats, Tür, Kompressor, Zustände und Fehlercode Integer; die elektrische Leistung steht in `wirkleistung`, die thermische getrennt in `kaelteleistung`.
 - **Weitere Geräte:** je eine Klasse mit `IDeviceFieldMap` und die Lesehilfen `DeviceFields.AddFloat`/`AddInteger` verwenden, dann in `Program.cs` registrieren.
 - **Tests:** [`tests/TelemetryPersistence.Tests`](../../tests/TelemetryPersistence.Tests/README.md).
 
