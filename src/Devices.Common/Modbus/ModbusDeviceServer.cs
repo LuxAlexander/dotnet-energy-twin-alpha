@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Sockets;
+using System.Reflection;
 using EasyModbus;
 using Modbus.Contracts;
 using SimCore.Contracts;
@@ -15,6 +16,11 @@ public sealed record ModbusCommand(RegisterDefinition Definition, double Value);
 
 /// <summary>Werte des gemeinsamen Registerkopfs, die das Gerät liefert; Zeitfelder füllt der Server aus der Zeitquelle.</summary>
 /// <param name="ModelTime">Virtuelle Zeit des dargestellten Zustands; <c>null</c> bis zur ersten Zeit.</param>
+/// <param name="MasterSession">
+/// Master-Sitzung, mit der das Gerät den dargestellten Zustand berechnet hat (zusammen mit <paramref name="RunId"/>
+/// und <paramref name="ModelTime"/> im selben Modellschritt erfasst, nicht später aus der Zeitquelle gelesen).
+/// <c>null</c> = keine Laufkennung; die Register 50–57 bleiben 0 und das Gerät gilt als Altgerät.
+/// </param>
 public sealed record HeaderValues(
     OperatingState State,
     ushort ErrorCode,
@@ -22,7 +28,8 @@ public sealed record HeaderValues(
     double EnergyKWh,
     bool IsOn,
     DateTime? ModelTime,
-    int RunId);
+    int RunId,
+    Guid? MasterSession = null);
 
 /// <summary>Schreibt gerätespezifische Werte in den Registerplan; Adresse und Datentyp werden geprüft.</summary>
 public sealed class RegisterWriter
@@ -61,30 +68,54 @@ public sealed class RegisterWriter
 /// Die Bibliothek übernimmt einen Schreibzugriff zuerst und meldet ihn erst danach. Ungültige Zugriffe werden deshalb
 /// sofort rückgängig gemacht (Register zeigt wieder den alten Wert), im Register <c>Letzter Schreibfehler</c> vermerkt und
 /// als Meldung gemeldet; der Client bekommt von der Bibliothek trotzdem eine positive Antwort und muss den Fehler lesen.
+/// <para>
+/// Konsistente Lesung (LB05): Die Bibliothek beantwortet eine Leseanfrage unter ihrer internen Sperre
+/// <c>lockHoldingRegisters</c>. Der Server schreibt jeden neuen Stand unter derselben Sperre; eine Lesung sieht deshalb
+/// immer einen vollständigen Stand. Zusätzlich steht der Stand-Zähler vor (Register 58) und nach (Register 59) dem Stand,
+/// damit Clients unvollständige Lesungen auch ohne diese Zusage erkennen.
+/// </para>
 /// </remarks>
 public sealed class ModbusDeviceServer : IDisposable
 {
     private const int MaxQueuedCommands = 256;
 
+    /// <summary>Name der Sperre, unter der EasyModbusTCP.NETCore 1.0.0 Holding Registers liest und schreibt.</summary>
+    private const string LibraryLockField = "lockHoldingRegisters";
+
     private readonly ModbusOptions _options;
     private readonly RegisterPlan _plan;
     private readonly int _instance;
     private readonly ModbusServer _server = new();
+    private readonly object _registerLock;
     private readonly ConcurrentQueue<ModbusCommand> _commands = new();
     private readonly Lock _gate = new();
     private readonly ushort[] _shadow = new ushort[CommonRegisters.TotalRegisters];
 
     private DateTime? _lastModelTime;
     private int _lastRunId = -1;
+    private Guid? _lastMasterSession;
     private ushort _sequence;
+    private ushort _stateCounter;
     private bool _listening;
 
+    /// <exception cref="InvalidOperationException">Die Modbus-Bibliothek hat nicht die erwartete interne Sperre.</exception>
     public ModbusDeviceServer(ModbusOptions options, RegisterPlan plan, string deviceId)
     {
         _options = options;
         _plan = plan;
         _instance = ParseInstance(deviceId);
+        _registerLock = FindLibraryLock(_server);
     }
+
+    /// <summary>
+    /// Sperre der Bibliothek für Holding Registers. Sie ist nicht öffentlich; ohne sie wäre eine Lesung während einer
+    /// Aktualisierung gemischt. Fehlt sie (andere Bibliotheksversion), startet das Gerät nicht, statt still inkonsistent zu werden.
+    /// </summary>
+    private static object FindLibraryLock(ModbusServer server) =>
+        typeof(ModbusServer).GetField(LibraryLockField, BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic)
+            ?.GetValue(server)
+        ?? throw new InvalidOperationException(
+            $"EasyModbus: interne Sperre '{LibraryLockField}' nicht gefunden. Die Bibliotheksversion passt nicht zur Konsistenzprüfung.");
 
     /// <summary>Meldungen über Clients und Schreibzugriffe (kann aus Serverthreads kommen).</summary>
     public event EventHandler<string>? Log;
@@ -142,18 +173,19 @@ public sealed class ModbusDeviceServer : IDisposable
 
     /// <summary>
     /// Schreibt den aktuellen Gerätezustand in die Register. Mehrfach pro Sekunde aufrufbar, auch während der Pause:
-    /// die Sequenznummer wächst nur, wenn sich Modellzeit oder Lauf geändert haben.
+    /// die Sequenznummer wächst nur, wenn sich Modellzeit, Lauf oder Master-Sitzung geändert haben.
     /// </summary>
     /// <param name="specific">Gerätespezifische Register (ab Adresse 20) und Sollwerte, die zurückgelesen werden.</param>
     public void Publish(HeaderValues header, DeviceTimeSource time, Action<RegisterWriter>? specific = null)
     {
         lock (_gate)
         {
-            if (header.ModelTime != _lastModelTime || header.RunId != _lastRunId)
+            if (header.ModelTime != _lastModelTime || header.RunId != _lastRunId || header.MasterSession != _lastMasterSession)
             {
                 _sequence++;
                 _lastModelTime = header.ModelTime;
                 _lastRunId = header.RunId;
+                _lastMasterSession = header.MasterSession;
             }
 
             var staging = (ushort[])_shadow.Clone();
@@ -174,9 +206,19 @@ public sealed class ModbusDeviceServer : IDisposable
             writer.SetUInt16(CommonRegisters.PowerSwitch, header.IsOn ? 1 : 0);
             writer.SetUInt16(CommonRegisters.ResetCommand, 0);
             specific?.Invoke(writer);
+            var session = header.MasterSession is { } s && s != Guid.Empty
+                ? RegisterCodec.EncodeGuid(s)
+                : new ushort[CommonRegisters.MasterSessionCount];
+            session.CopyTo(staging, CommonRegisters.MasterSession);
 
-            Commit(staging, 0, staging.Length);
+            Commit(staging, 0, CommonRegisters.StateCounterBegin);
         }
+    }
+
+    /// <summary>Aktueller Stand-Zähler (Register 58 und 59); wächst mit jeder Änderung des Registerinhalts.</summary>
+    public ushort StateCounter
+    {
+        get { lock (_gate) return _stateCounter; }
     }
 
     /// <returns><c>false</c>, wenn kein angenommener Schreibzugriff wartet.</returns>
@@ -214,21 +256,62 @@ public sealed class ModbusDeviceServer : IDisposable
             : 0;
     }
 
-    /// <summary>Übernimmt Registerinhalte in den Server und in die Kopie, mit der Ungültiges zurückgesetzt wird.</summary>
+    /// <summary>
+    /// Übernimmt Registerinhalte in den Server und in die Kopie, mit der Ungültiges zurückgesetzt wird.
+    /// Ändert sich dabei etwas, wächst der Stand-Zähler; alles geschieht unter der Lesesperre der Bibliothek.
+    /// Aufruf nur unter <see cref="_gate"/>.
+    /// </summary>
     private void Commit(ushort[] source, int start, int count)
     {
-        for (int address = start; address < start + count; address++)
+        lock (_registerLock)
         {
-            _shadow[address] = source[address];
-            _server.holdingRegisters[address + 1] = unchecked((short)source[address]);
+            bool changed = false;
+            for (int address = start; address < start + count; address++)
+                changed |= _shadow[address] != source[address];
+            if (!changed)
+                return;
+
+            // Reihenfolge Anfang – Stand – Ende auch unter der Sperre, damit die Zähler allein schon aussagekräftig sind
+            ushort counter = NextStateCounter();
+            SetRegister(CommonRegisters.StateCounterBegin, counter);
+            for (int address = start; address < start + count; address++)
+                SetRegister(address, source[address]);
+            SetRegister(CommonRegisters.StateCounterEnd, counter);
         }
+    }
+
+    /// <summary>Für Inhalte, die die Bibliothek bei einem Schreibzugriff selbst gesetzt hat: neuer Zählerstand, Kopie nachziehen.</summary>
+    private void MarkClientWrite(int start, int end)
+    {
+        lock (_registerLock)
+        {
+            ushort counter = NextStateCounter();
+            SetRegister(CommonRegisters.StateCounterBegin, counter);
+            for (int address = start; address < end; address++)
+                _shadow[address] = unchecked((ushort)_server.holdingRegisters[address + 1]);
+            SetRegister(CommonRegisters.StateCounterEnd, counter);
+        }
+    }
+
+    private void SetRegister(int address, ushort value)
+    {
+        _shadow[address] = value;
+        _server.holdingRegisters[address + 1] = unchecked((short)value);
+    }
+
+    /// <summary>Nächster Zählerstand; 0 wird übersprungen, weil Altgeräte dort 0 liefern.</summary>
+    private ushort NextStateCounter()
+    {
+        _stateCounter = _stateCounter == ushort.MaxValue ? (ushort)1 : (ushort)(_stateCounter + 1);
+        return _stateCounter;
     }
 
     private void SetErrorRegisters(WriteError error, int address)
     {
-        _shadow[CommonRegisters.LastWriteError] = (ushort)error;
-        _shadow[CommonRegisters.LastWriteAddress] = (ushort)address;
-        Commit(_shadow, CommonRegisters.LastWriteError, 2);
+        var source = (ushort[])_shadow.Clone();
+        source[CommonRegisters.LastWriteError] = (ushort)error;
+        source[CommonRegisters.LastWriteAddress] = (ushort)address;
+        Commit(source, CommonRegisters.LastWriteError, 2);
     }
 
     private void OnClientsChanged() =>
@@ -251,15 +334,15 @@ public sealed class ModbusDeviceServer : IDisposable
             if (failure is { } f)
             {
                 // Rückgängig machen: Register zeigen wieder den letzten bekannten Stand
-                for (int address = Math.Max(start, 0); address < end; address++)
-                    _server.holdingRegisters[address + 1] = unchecked((short)_shadow[address]);
+                lock (_registerLock)
+                    for (int address = Math.Max(start, 0); address < end; address++)
+                        _server.holdingRegisters[address + 1] = unchecked((short)_shadow[address]);
                 SetErrorRegisters(f.Error, f.Address);
                 message = $"Modbus-Schreibzugriff ab Adresse {start} ({numberOfRegisters} Register) abgelehnt: {f.Reason}.";
             }
             else
             {
-                for (int address = start; address < end; address++)
-                    _shadow[address] = unchecked((ushort)_server.holdingRegisters[address + 1]);
+                MarkClientWrite(start, end);
                 SetErrorRegisters(WriteError.None, start);
                 foreach (var command in accepted)
                 {

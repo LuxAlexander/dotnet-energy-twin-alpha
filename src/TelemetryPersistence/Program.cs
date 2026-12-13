@@ -13,6 +13,9 @@ if (settings is null)
 
 builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton<IMessageMapper, WeatherMapper>();
+// Gerätenachrichten des Gateways; je Gerätetyp eine Feldzuordnung (Feldlisten im Zeitreihenvertrag LB05)
+builder.Services.AddSingleton<IDeviceFieldMap, ChargerFieldMap>();
+builder.Services.AddSingleton<IMessageMapper, DeviceMessageMapper>();
 builder.Services.AddHttpClient<ITelemetryWriter, InfluxHttpWriter>(client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 builder.Services.AddHostedService<TelemetryWorker>();

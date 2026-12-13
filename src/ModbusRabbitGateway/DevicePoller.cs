@@ -42,12 +42,15 @@ public sealed class DevicePoller : IDisposable
     /// <summary>Aktueller Status (<c>online</c>, <c>offline</c>, <c>decodeError</c>); <c>null</c> vor der ersten Lesung.</summary>
     public string? State => _state;
 
+    /// <summary>Lesungen, deren Stand-Zähler (Register 58/59) auch beim zweiten Versuch nicht übereinstimmten.</summary>
+    public long InconsistentReads { get; private set; }
+
     public PollOutcome Poll(DateTimeOffset now)
     {
         ushort[] registers;
         try
         {
-            registers = _connection.ReadRegisters(0, CommonRegisters.TotalRegisters);
+            registers = ReadState();
         }
         catch (DiagnosticException ex)
         {
@@ -60,6 +63,32 @@ public sealed class DevicePoller : IDisposable
             return Status(null, Contract.DeviceState.DecodeError, result.Error, now);
 
         return Status(result.Message, Contract.DeviceState.Online, null, now);
+    }
+
+    /// <summary>
+    /// Liest 0–59 in einem Aufruf. Stimmen die Stand-Zähler nicht überein, wird einmal neu gelesen; bleibt es so,
+    /// geht die Lesung ohne Laufkennung weiter (<see cref="MessageBuilder.MasterSession"/>) und wird nicht historisiert.
+    /// Antwortet ein Gerät auf 0–59 mit einer Modbus-Ausnahme (Gerät ohne Register 50–59), werden 0–49 gelesen.
+    /// </summary>
+    private ushort[] ReadState()
+    {
+        ushort[] registers;
+        try
+        {
+            registers = _connection.ReadRegisters(0, CommonRegisters.TotalRegisters);
+        }
+        catch (DiagnosticException ex) when (ex.Kind == DiagnosticErrorKind.Protocol)
+        {
+            return _connection.ReadRegisters(0, CommonRegisters.LegacyRegisters);
+        }
+
+        if (MessageBuilder.IsConsistent(registers))
+            return registers;
+
+        registers = _connection.ReadRegisters(0, CommonRegisters.TotalRegisters);
+        if (!MessageBuilder.IsConsistent(registers))
+            InconsistentReads++;
+        return registers;
     }
 
     /// <remarks>

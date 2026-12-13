@@ -1,6 +1,6 @@
 # TelemetryPersistence – LB05-Wetterpilot
 
-Eigenständig startbarer .NET-10-Dienst. Er empfängt Wettertelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Der Pilot liest noch keine Gerätetelemetrie und verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
+Eigenständig startbarer .NET-10-Dienst. Er empfängt Wettertelemetrie aus RabbitMQ und schreibt ausgewählte Messpunkte nach InfluxDB. MQTT Explorer und Leitstand bleiben unabhängige Empfänger. Gerätetelemetrie wird für die DC-Ladesäule gespeichert, weitere Geräte folgen (siehe unten). Der Pilot verweigert Schreibzugriffe auf den vorgesehenen Produktivbucket `Live-Sim-Data`.
 
 ## Starten
 
@@ -29,5 +29,14 @@ Remove-Item Env:ENERGYTWIN_INFLUX_TOKEN
 - **Abbildung:** `WeatherMapper` schreibt das Measurement `weather` mit Tags `location`, `master_session` (GUID ohne Bindestriche) und `run_id`. Fields: `temperature_c` (°C, Float), `irradiation_w_m2` (W/m², Float), `condition`, `mode`, `model_hour_utc`, `message_id` (Text) und `seq` (Integer). Der Punktzeitstempel ist `simTimeUtc` in UTC, mit Schreibpräzision Nanosekunden und ohne Verschiebung. `model_hour_utc` bezeichnet den Wetter-Stundenbeginn. Abfragen nach dem simulierten Zeitraum wählen, nicht nach der Wanduhr.
 - **Schreibadapter:** `ITelemetryWriter` erhält einen vorbereiteten `TelemetryPoint` und gibt `WriteResult` zurück. `InfluxHttpWriter` schreibt per HTTP Line Protocol und kennt weder Broker noch Wetter- oder PV-Felder. Dominik kann denselben Adapter um das endgültige Schema, weitere Feldtypen und produktive Wiederholungslogik erweitern; kein zweiter Schreibpfad nötig.
 - **Fehlergrenze des Piloten:** Ohne bestätigten Schreibzugriff keine MQTT-Quittierung für diesen Punkt; der Worker beendet sich mit Fehlercode, ohne eine lokale Warteschlange anzulegen. Der Nachweis zeigt Wiederzustellung nach einer Schreibablehnung (`HTTP 401`) und manuellem Worker-Neustart mit derselben Client-ID. Er belegt keine automatische Wiederholung und keinen Bestätigungsverlust nach erfolgreichem Schreiben. Beobachtete Änderungen bei exakt gleicher Zeit gehen noch nicht in einen separaten Ereignisstrom; der Pilot überschreibt dafür innerhalb seines beobachteten Stands keinen Punkt. Produktives Fehlerprotokoll, Downsampling, Geräte-Mapper und Web-Historie sind nicht Teil dieses Piloten.
+
+## Gerätetelemetrie (LB05, Phase 3)
+
+- **Empfang:** `DeviceMessageMapper` abonniert `energytwin/devices/+/measurements` und prüft den Umschlag nach dem [Nachrichtenvertrag](../../docs/contracts/Nachrichtenvertrag-LB03.md) §3. Weil das Topic den Gerätetyp nicht enthält, gibt es einen gemeinsamen Mapper; die Felder liefert je `deviceType` eine `IDeviceFieldMap`, registriert in `Program.cs`. Gerätetypen ohne Zuordnung werden quittiert, aber nicht gespeichert.
+- **Qualitätsregeln:** Ein Punkt entsteht nur mit `masterSession`, `messageId`, `runId > 0` und Modellzeit. `noTime`, `masterLost`, `stale`, `standalone` und Altgeräte ohne Laufkennung ergeben keinen Punkt. Bei `invalidValue` fehlen die betroffenen Felder (Lücke, nie 0), `quality` und `quality_reason` stehen im Punkt. Je Gerät und Lauf wird nur eine neue Modellzeit gespeichert; ein unveränderter Stand und eine Änderung bei gleicher Modellzeit ergeben keinen zweiten Punkt. Diagnose- und Änderungsereignisse sind noch nicht umgesetzt.
+- **Punkt:** Tags `device_id`, `master_session` (GUID ohne Bindestriche), `run_id`. Gemeinsame Fields `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text). Zeitstempel ist `simTimeEpoch` (Modellzeit) in UTC.
+- **DC-Ladesäule:** `ChargerFieldMap` schreibt das Measurement `charger` nach der [Feldliste](../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule): Leistungen, Energie, Temperaturen und SOC als Float, Zustände, Codes und Fahrzeugzahlen als Integer. Der SOC eines Ladepunkts wird nur bei angestecktem Fahrzeug gespeichert. Schlüssel oder Einheit, die nicht zur Feldliste passen, weisen die Nachricht als ungültig zurück.
+- **Weitere Geräte:** je eine Klasse mit `IDeviceFieldMap` und die Lesehilfen `DeviceFields.AddFloat`/`AddInteger` verwenden, dann in `Program.cs` registrieren.
+- **Tests:** [`tests/TelemetryPersistence.Tests`](../../tests/TelemetryPersistence.Tests/README.md).
 
 [Reproduzierbarer Wetter-Nachweis](../../docs/verification/lb05-weather-pilot/README.md) · [LB05-Vertrag](../../docs/contracts/Zeitreihenvertrag-LB05.md) · [Teamabstimmung](../../docs/planing/LB05-Teamabstimmung.md)

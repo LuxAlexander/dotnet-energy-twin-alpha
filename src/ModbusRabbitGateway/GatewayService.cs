@@ -69,7 +69,11 @@ public sealed class GatewayService(
         foreach (var poller in pollers)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            long inconsistentBefore = poller.InconsistentReads;
             var outcome = poller.Poll(time.GetUtcNow());
+            if (poller.InconsistentReads > inconsistentBefore)
+                await log.WriteLineAsync($"{poller.Device.DeviceId,-7} LÜCKE: Stand-Zähler auch nach erneutem Lesen ungleich – " +
+                                         "Nachricht ohne Laufkennung, wird nicht historisiert.");
 
             if (outcome.StatusChange is { } status)
             {
@@ -133,7 +137,8 @@ public sealed class GatewayService(
         string powerText = power?.Value is { } p ? $"{p.ToString("0.###", De)} {power.Unit}" : "–";
         string simTime = message.SimTime.Replace('T', ' ');
         return $"{message.DeviceId,-7} Sim {simTime}  Lauf {message.RunId,-3} Seq {message.Seq,-5} Nr {message.PublishSeq,-6} " +
-               $"{message.Quality}/{message.QualityReason,-11} Wirkleistung {powerText}";
+               $"{message.Quality}/{message.QualityReason,-11} Wirkleistung {powerText}" +
+               (message.MasterSession is null ? "  [ohne Laufkennung]" : "");
     }
 
     public static string DescribeStatus(DeviceStatusMessage status) => status.State switch

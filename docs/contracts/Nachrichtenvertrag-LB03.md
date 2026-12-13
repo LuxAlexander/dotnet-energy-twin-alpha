@@ -2,7 +2,7 @@
 
 **Stand:** 2026-11-08 · **Status:** Entwurf mit den Entscheidungen vom 2026-11-08 (§7), umgesetzt im Gateway
 (`src/ModbusRabbitGateway`) · **Verantwortlich:** Susanne Lastowicka
-**Schemaversion:** 1
+**Schemaversion:** 1 · **Ergänzt 2026-12-13:** optionale Felder `masterSession` und `messageId` (§3, LB05)
 
 Dieser Vertrag legt fest, was das Modbus–RabbitMQ-Gateway veröffentlicht und was der Viewer erwarten darf.
 Er ist Teil der SRS (`docs/SRS-LB03.md`, folgt) und gilt für alle verpflichtenden Feldgeräte (PV, Batterie,
@@ -14,8 +14,9 @@ DC-Ladesäule, Kühlhaus).
 Feldgerät (Modbus-Server) → Gateway (Modbus-Client, MQTT-Publisher) → RabbitMQ (MQTT-Plugin, 1883) → Viewer (MQTT-Werkzeug)
 ```
 
-- **Quelle der Messwerte ist ausschließlich Modbus.** Das Gateway liest je Gerät die Register 0–49 in **einer**
+- **Quelle der Messwerte ist ausschließlich Modbus.** Das Gateway liest je Gerät die Register 0–59 in **einer**
   Leseanfrage und dekodiert sie mit `RegisterPlans.For(Gerätetyp)` und `RegisterCodec` (`src/Modbus.Contracts`).
+  Die Register 50–59 (Laufkennung, LB05) sind optional; ein Gerät ohne sie wird wie bisher veröffentlicht.
 - **Namen, Einheiten und Bedeutung der Messwerte kommen aus dem Registerplan** des Geräts (Geräte-README).
   Ändert sich ein Registerplan, ändert sich die Nachricht automatisch mit; der Vertrag muss nicht je Gerät
   nachgezogen werden.
@@ -58,6 +59,12 @@ JSON, UTF-8, Zahlen mit Punkt (JSON-Standard, unabhängig von der Kultur).
 | `quality` | Text | ja | `good`, `uncertain` oder `bad` (§3.1) |
 | `qualityReason` | Text | ja | Grund in Kurzform (§3.1) |
 | `measurements` | Liste | ja | Messwerte (§3.2) |
+| `masterSession` | Text | nein | **LB05, optional:** Master-Sitzung des gelesenen Gerätestands aus Register 50–57 (Guid mit Bindestrichen). Erst zusammen mit `runId` eindeutig über Master-Neustarts hinweg. Fehlt bei Altgeräten (Register 50–57 = 0) und wenn die Stand-Zähler 58/59 auch nach erneutem Lesen ungleich sind |
+| `messageId` | Text | nein | **LB05, optional:** Stabile Kennung des Gerätestands `deviceId:masterSession:runId:simTimeEpoch:Stand-Zähler` (Sitzung ohne Bindestriche). Dieselbe Kennung bei wiederholter Veröffentlichung desselben Stands (z. B. in der Pause); ein geänderter Wert bei gleicher Modellzeit erhält eine neue. Nur zusammen mit `masterSession` |
+
+Die beiden optionalen Felder ändern `schemaVersion` nicht (Teamentscheidung 2026-12-13, Frage 23 im
+[Zeitreihenvertrag](Zeitreihenvertrag-LB05.md#teamentscheidungen-vom-2026-12-13)). Empfänger, die sie nicht kennen,
+ignorieren sie. Nachrichten ohne `masterSession` werden nicht historisiert.
 
 ### 3.1 Qualitätsstatus
 
@@ -201,11 +208,12 @@ Prüfung beim Lesen: Register 0 (Gerätetyp) und 1 (Geräte-Nummer) müssen zur 
 - **Last Will:** `sinceUtc` in der Last-Will-Nachricht ist der Zeitpunkt des Verbindungsaufbaus (der Broker sendet sie
   unverändert).
 
-- **Keine atomare Lesung:** Die Register 0–49 werden in einer Anfrage gelesen, das Gerät kann sie aber währenddessen
-  aktualisieren (EasyModbus ist nicht transaktional). Einzelne Werte einer Nachricht können daher aus zwei
-  aufeinanderfolgenden Schritten stammen. `simTime`/`seq` gehören zu dem Stand, den Register 8–11 bei der Lesung
-  zeigten. Mögliche Abschwächung: Register 8–11 nach der Lesung erneut lesen und die Nachricht verwerfen, wenn sich
-  `seq` geändert hat.
+- **Konsistente Lesung (seit LB05):** Die Geräte schreiben jeden Stand unter derselben Sperre, unter der EasyModbus
+  eine Leseanfrage beantwortet (`ModbusDeviceServer` in `src/Devices.Common`). Eine Lesung von 0–59 zeigt deshalb
+  einen vollständigen Stand. Der Stand-Zähler in Register 58 und 59 dient als Kontrolle: Sind beide ungleich, liest
+  das Gateway einmal erneut. Bleiben sie ungleich, geht die Nachricht ohne `masterSession` und `messageId` hinaus,
+  die Konsole meldet `LÜCKE`, und die Messung wird nicht historisiert. Geräte mit älterem Stand von
+  `Devices.Common` haben diese Zusage nicht.
 - **Sekundenauflösung:** Die Modellzeit im Register hat nur ganze Sekunden.
 - **Bei hohem Tempo** liegen zwischen zwei Lesungen viele Modellschritte; das Gateway sieht nur Stichproben, keinen
   lückenlosen Verlauf.

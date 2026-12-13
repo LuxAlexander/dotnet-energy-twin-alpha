@@ -7,6 +7,14 @@ namespace ModbusRabbitGateway;
 /// <summary>Messwertnachricht nach <c>docs/Nachrichtenvertrag-LB03.md</c> §3 (eine je gültiger Lesung).</summary>
 /// <param name="SimTime">Virtuelle Zeit des gelesenen Zustands, ISO 8601 ohne Zeitzone.</param>
 /// <param name="PolledAtUtc">Reale Abfragezeit des Gateways (UTC). Nie als Messzeitpunkt verwenden.</param>
+/// <param name="MasterSession">
+/// Optional (LB05): Master-Sitzung des gelesenen Gerätestands aus Register 50–57. Fehlt bei Altgeräten und bei
+/// Lesungen, deren Stand-Zähler (58/59) auch nach erneutem Lesen nicht übereinstimmen.
+/// </param>
+/// <param name="MessageId">
+/// Optional (LB05): stabile Kennung des Gerätestands, <c>deviceId:masterSession:runId:simTimeEpoch:stateCounter</c>.
+/// Wiederholte Veröffentlichung desselben Stands trägt dieselbe Kennung. Nur zusammen mit <paramref name="MasterSession"/>.
+/// </param>
 public sealed record MeasurementMessage(
     int SchemaVersion,
     string DeviceId,
@@ -19,7 +27,9 @@ public sealed record MeasurementMessage(
     string PolledAtUtc,
     string Quality,
     string QualityReason,
-    IReadOnlyList<Measurement> Measurements);
+    IReadOnlyList<Measurement> Measurements,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MasterSession = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null);
 
 /// <param name="Key">Stabiler Schlüssel (<see cref="MeasurementKeys"/>), z. B. für InfluxDB.</param>
 /// <param name="Name">Name aus dem Registerplan.</param>

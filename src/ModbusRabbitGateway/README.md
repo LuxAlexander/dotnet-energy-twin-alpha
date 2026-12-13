@@ -96,8 +96,8 @@ Beginn des Zustands; auf der Konsole erscheinen nur echte Änderungen.
 | Klasse | Aufgabe |
 |---|---|
 | `GatewayService` | Hauptschleife mit `PeriodicTimer` (reale Zeit über `TimeProvider`), liest alle Geräte nacheinander, veröffentlicht Messwerte und Statusänderungen, meldet `online`/`offline` des Gateways |
-| `DevicePoller` | liest Register 0–49 eines Geräts in einer Anfrage; Verbindungsfehler ⇒ `offline`, falsches Gerät/Protokollfehler ⇒ `decodeError`, jeweils **ohne** Messwertnachricht; Status nur bei Änderung |
-| `MessageBuilder` | dekodiert nach `RegisterPlans.For(Typ)`, trennt virtuelle Zeit (`simTime`) und Abfragezeit (`polledAtUtc`), leitet den Qualitätsstatus ab (Vertrag §3.1) |
+| `DevicePoller` | liest Register 0–59 eines Geräts in einer Anfrage (bei Modbus-Ausnahme 0–49); ungleiche Stand-Zähler 58/59 ⇒ einmal neu lesen, sonst `InconsistentReads` zählen; Verbindungsfehler ⇒ `offline`, falsches Gerät/Protokollfehler ⇒ `decodeError`, jeweils **ohne** Messwertnachricht; Status nur bei Änderung |
+| `MessageBuilder` | dekodiert nach `RegisterPlans.For(Typ)`, trennt virtuelle Zeit (`simTime`) und Abfragezeit (`polledAtUtc`), leitet den Qualitätsstatus ab (Vertrag §3.1); übernimmt die Laufkennung aus 50–59 als optionale Felder `masterSession` und `messageId` |
 | `MeasurementKeys`, `KeyCatalog` | stabile Schlüssel je Messwert (`Punkt 1: SOC` → `punkt_1_soc`) |
 | `Messages` (`MeasurementMessage`, `DeviceStatusMessage`, `GatewayStatusMessage`, `Contract`, `MessageJson`) | Nachrichten, Topics, Qualitäts- und Statuswerte, JSON (camelCase, UTF-8) |
 | `MqttPublisher`, `BrokerSettings` | MQTT (MQTTnet): QoS 1, Retain für Status, Last Will, Wiederanlauf mit Wartezeit, Status nachholen |
@@ -111,7 +111,7 @@ neu; das Gateway versucht es in jedem Intervall, ohne Endlosschleife und ohne Pr
 
 ## Schnittstellen
 
-- **Gelesen:** Modbus TCP, Holding Registers 0–49 je Gerät (FC03), Registerpläne in den Geräte-READMEs.
+- **Gelesen:** Modbus TCP, Holding Registers 0–59 je Gerät (FC03), Registerpläne in den Geräte-READMEs, Laufkennung 50–59 in [Modbus.Contracts](../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05).
 - **Veröffentlicht:** Topics `energytwin/devices/{id}/measurements`, `energytwin/devices/{id}/status`,
   `energytwin/gateway/{id}/status`; Format im [Nachrichtenvertrag](../../docs/Nachrichtenvertrag-LB03.md).
 
@@ -122,6 +122,7 @@ neu; das Gateway versucht es in jedem Intervall, ohne Endlosschleife und ohne Pr
 ## Bekannte Probleme
 
 - RabbitMQ 4.4.0 unter Docker ist geprüft, zuletzt mit allen vier Geräten am 2026-11-08; siehe [Nachweis](../../docs/nachweise/2026-11-08-docker-alexander/README.md). Die interaktive Gesamtvorführung bleibt offen.
-- Keine atomare Lesung über mehrere Register (EasyModbus); Einzelheiten im Vertrag §6.
+- Konsistente Lesung nur bei Geräten mit aktuellem `Devices.Common`; Einzelheiten im Vertrag §6. Messwerte ohne Laufkennung zeigt die Konsole mit `[ohne Laufkennung]`, eine nicht behebbare inkonsistente Lesung mit `LÜCKE`.
+- Laufkennung liefert bisher nur die DC-Ladesäule. PV, Batterie und Kühlhaus übergeben noch keine Sitzung an `HeaderValues` und gelten deshalb als Altgeräte.
 - Geräte werden nacheinander gelesen; ein nicht erreichbares Gerät verzögert die Runde um bis zu `--timeout`.
 - Die Bibliothek gibt beim Start je Gerät `EasyModbus Client Library Version …` aus; das lässt sich nicht abschalten.

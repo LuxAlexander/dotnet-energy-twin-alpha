@@ -67,7 +67,8 @@ public sealed class ChargerModbus : IDisposable
     }
 
     /// <summary>Veröffentlicht den aktuellen Zustand; auch in der Pause aufrufen, damit Zeitstatus und Sollwerte stimmen.</summary>
-    public void Publish(DateTime? modelTime, int runId)
+    /// <param name="masterSession">Master-Sitzung, mit der der Zustand berechnet wurde (Register 50–57); <c>null</c> vor dem ersten Schritt.</param>
+    public void Publish(DateTime? modelTime, int runId, Guid? masterSession = null)
     {
         var faulted = _charger.Points.Select(p => p.State == ChargingPointState.Faulted).ToArray();
         ushort errorCode = (ushort)((faulted[0] ? 1 : 0) | (faulted[1] ? 2 : 0));
@@ -77,7 +78,7 @@ public sealed class ChargerModbus : IDisposable
             : _charger.TotalPowerKW > 0 ? OperatingState.Running
             : OperatingState.Standby;
 
-        var header = new HeaderValues(state, errorCode, _charger.TotalPowerKW, _charger.TotalEnergyKWh, _charger.IsOn, modelTime, runId);
+        var header = new HeaderValues(state, errorCode, _charger.TotalPowerKW, _charger.TotalEnergyKWh, _charger.IsOn, modelTime, runId, masterSession);
 
         _server.Publish(header, _time, writer =>
         {

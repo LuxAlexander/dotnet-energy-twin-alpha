@@ -68,8 +68,25 @@ public static class CommonRegisters
     public const int SpecificStart = 20;
     public const int SpecificEnd = 50;
 
-    /// <summary>Anzahl der Register, die ein Gerät bereitstellt (Kopf + gerätespezifisch).</summary>
-    public const int TotalRegisters = SpecificEnd;
+    /// <summary>
+    /// LB05-Laufkennung: Master-Sitzung des dargestellten Gerätestands als Guid in 8 Registern
+    /// (<see cref="RegisterCodec.EncodeGuid"/>). Alle 8 Register 0 = keine Sitzung (Altgerät oder noch kein Lauf).
+    /// </summary>
+    public const int MasterSession = 50;
+    public const int MasterSessionCount = 8;
+
+    /// <summary>
+    /// Stand-Zähler Anfang und Ende: Das Gerät erhöht ihn bei jeder Änderung des Registerinhalts und schreibt ihn vor
+    /// und nach dem Stand. Eine Lesung ist nur konsistent, wenn beide Register übereinstimmen.
+    /// </summary>
+    public const int StateCounterBegin = 58;
+    public const int StateCounterEnd = 59;
+
+    /// <summary>Anzahl der Register, die ein Gerät bereitstellt (Kopf, gerätespezifisch und Laufkennung 50–59).</summary>
+    public const int TotalRegisters = 60;
+
+    /// <summary>Anzahl der Register vor der LB05-Erweiterung (Kopf + gerätespezifisch).</summary>
+    public const int LegacyRegisters = SpecificEnd;
 
     /// <summary>Kopfregister, das bei <paramref name="address"/> beginnt.</summary>
     public static RegisterDefinition HeaderAt(int address) => Header.First(d => d.Address == address);

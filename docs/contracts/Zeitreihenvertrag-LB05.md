@@ -1,14 +1,42 @@
 # Zeitreihenvertrag LB05 – PV und Wetter
 
-**Status:** Entwurf, Arbeitsstand der Entwurfsrunde vom 2026-12-12. Bestätigt für Alexanders Komponenten; geräteübergreifende Änderungen mit dem Team abstimmen. Noch nicht implementiert oder geprüft.
+**Status:** abgestimmt am 2026-12-13. Das Team hat die Fragen 22–24 der [Teamabstimmung](../planing/LB05-Teamabstimmung.md) und die Registerbelegung unter [Teamentscheidungen](#teamentscheidungen-vom-2026-12-13) angenommen. Noch nicht implementiert oder geprüft.
+
+## Teamentscheidungen vom 2026-12-13
+
+| Frage | Entscheidung |
+|---|---|
+| **22. Laufwechsel** | Angenommen. `masterSession`, `runId` und Modellzeit gehören zum selben berechneten Gerätestand und werden mit ihm über Modbus gelesen, nicht aus einem separaten Master-Status abgeleitet. Ist eine Lesung nicht eindeutig, liest das Gateway einmal erneut. Bleibt sie uneindeutig, wird die Messung nicht historisiert und die Lücke kenntlich gemacht. |
+| **23. Kompatibilität** | Angenommen. Adressen 0–49, MQTT-Topics und LB03-Pflichtfelder bleiben unverändert. `masterSession` und eine stabile Nachrichtenkennung kommen als optionale Felder in `schemaVersion: 1`. Altgeräte bleiben im Viewer sichtbar, werden ohne eindeutige Laufkennung aber nicht historisiert. Pflichtfelder werden die Metadaten erst mit einer neuen Vertragsversion. |
+| **24. Messwertauswahl** | Angenommen. Gemeinsam sind Gerätekennung, virtuelle Messzeit, Lauf, Sequenz und Qualität. Alexander legt PV und Wetter fest, Susanne die DC-Ladesäule, Dominik Batterie und Kühlhaus, jeweils mit Feldliste, Einheiten, Zählerbedeutung und Begründung. Es werden nicht alle Register gespeichert. Wetter ersetzt kein Pflichtgerät. |
+
+### Registererweiterung für die Laufkennung
+
+Die Erweiterung schließt an den bisherigen Bereich an; die Adressen 0–49 bleiben unverändert.
+
+| Adresse | Name | Typ | Zugriff |
+|---|---|---|---|
+| 50–57 | `masterSession` (Guid, 16 Byte in 8 Wörtern) | 8 × UInt16 | lesen |
+| 58 | Stand-Zähler Anfang | UInt16 | lesen |
+| 59 | Stand-Zähler Ende | UInt16 | lesen |
+
+**Konsistenzprüfung:**
+
+1. Das Gerät erhöht vor jeder Aktualisierung des Gerätestands Register 58, schreibt dann alle Register und setzt zuletzt Register 59 auf denselben Wert.
+2. Das Gateway liest die Adressen 0–59 in einem Modbus-Aufruf. Es übernimmt die Lesung nur, wenn 58 und 59 übereinstimmen.
+3. Stimmen sie nicht überein, liest das Gateway einmal erneut. Bleibt die Lesung uneindeutig, wird sie nicht historisiert und als Lücke gekennzeichnet.
+
+Ein Gerät ohne gültige Werte in 50–59 gilt als Altgerät: live sichtbar, ohne LB05-Historisierung. Abnahme: Master A, Lauf 1 → Master B, Lauf 1, während das Gateway weiterliest; kein Wert aus A landet in B.
+
+**Umsetzung (2026-12-13):** Bei der Umsetzung zeigte sich, dass die Zähler allein nicht genügen. Das Gateway liest 58 und 59 erst nach den Daten, ein Schreibvorgang, der vollständig während der Lesung abläuft, bliebe unentdeckt. Deshalb schreibt `ModbusDeviceServer` jeden Stand zusätzlich unter der internen Sperre, unter der EasyModbus eine Leseanfrage beantwortet. Damit ist jede Lesung von 0–59 vollständig; die Zähler bleiben als Kontrolle und für Geräte ohne diese Zusage. Der Zähler wächst bei jeder Änderung des Registerinhalts, auch bei gleicher Modellzeit. Die Guid steht in Textreihenfolge in 50–57, je Register das höherwertige Byte zuerst. Das Gateway übernimmt die Kennung als optionale Felder `masterSession` und `messageId` ([Nachrichtenvertrag §3](Nachrichtenvertrag-LB03.md#3-messwertnachricht)). Laufkennung liefert bisher nur die DC-Ladesäule; PV, Batterie und Kühlhaus brauchen je eine Zeile in ihrer Modbus-Anbindung.
 
 ## Bestätigte Anforderungen und Entscheidungen
 
 - **PV-Historie:** Ertrag je Tag und Lauf abfragen und erklären können, warum die Anlage trotz Einstrahlung wenig oder nicht einspeist. Quelle ist der bestehende Datenweg PV → Modbus → Gateway → RabbitMQ. Maßgeblich sind [PV-Registerplan](../../src/Devices/PvSimulator/README.md#modbus-registerplan) und [Gerätenachrichtenvertrag](Nachrichtenvertrag-LB03.md).
 - **Wetterhistorie:** Im selben Umsetzungsschritt ergänzen, obwohl sie laut Aufgabenblatt optional ist. Eigene Messreihe nach Standort aus dem vorhandenen [Wetter-MQTT-Strom](Wetter-Nachrichtenvertrag-LB03.md). Sie beschreibt das vom Wetterdienst veröffentlichte Wetter, nicht den Übernahmezeitpunkt in der PV. Die an der PV beobachtete Einstrahlung bleibt deshalb in der PV-Historie.
-- **Lauf:** `masterSession` und `runId` identifizieren gemeinsam einen Simulationslauf. Läufe mit gleichem virtuellem Zeitraum bleiben getrennt abfragbar und werden nicht überschrieben. `runId` allein genügt nicht, da ein neuer Masterprozess wieder bei Lauf 1 beginnt. Wetter liefert bereits beide Werte, das Geräte-Gateway noch nicht. Die gemeinsame Modbus-Erweiterung mit unveränderten bisherigen Adressen ist fachlich befürwortet; genaue Abbildung, Aktualisierung und Teamabstimmung stehen aus.
-- **Konsistenz beim Laufwechsel:** Die Laufkennung gehört zum berechneten Gerätestand, nicht zu einem separat beobachteten Master-Status. Ist eine Lesung beim Übergang nicht eindeutig, liest das Gateway erneut. Bleibt die Zuordnung unklar, wird die Messung nicht historisiert; die entstehende Lücke wird kenntlich gemacht. Die konkrete Konsistenzprüfung und ihre Abnahme am gemeinsamen Registerblock sind noch festzulegen.
-- **Kompatible Einführung und spätere Standardfelder:** Vorgeschlagen ist eine additive Erweiterung: bisherige Modbus-Adressen und MQTT-Topics bleiben erhalten; `masterSession` und eine stabile Nachrichtenkennung sind zunächst optionale Metadaten in `schemaVersion: 1`. Ein Altgerät bleibt live sichtbar, seine Daten ohne eindeutige Laufkennung werden jedoch nicht historisiert. Die Metadaten können später zu Pflichtfeldern des gemeinsamen Standardvertrags werden. Dafür die Vertragsversion explizit weiterentwickeln, Viewer und weitere Empfänger mitmigrieren und den Mischbetrieb prüfen; keine neuen Pflichtfelder stillschweigend in Version 1 einführen.
+- **Lauf:** `masterSession` und `runId` identifizieren gemeinsam einen Simulationslauf. Läufe mit gleichem virtuellem Zeitraum bleiben getrennt abfragbar und werden nicht überschrieben. `runId` allein genügt nicht, da ein neuer Masterprozess wieder bei Lauf 1 beginnt. Wetter liefert bereits beide Werte, das Geräte-Gateway noch nicht. Die gemeinsame Modbus-Erweiterung ist abgestimmt und in `Devices.Common` und im Gateway umgesetzt (Adressen 50–59, siehe [Registererweiterung](#registererweiterung-für-die-laufkennung)); von den Geräten liefert bisher nur die DC-Ladesäule die Sitzung.
+- **Konsistenz beim Laufwechsel:** Die Laufkennung gehört zum berechneten Gerätestand, nicht zu einem separat beobachteten Master-Status. Ist eine Lesung beim Übergang nicht eindeutig, liest das Gateway erneut. Bleibt die Zuordnung unklar, wird die Messung nicht historisiert; die entstehende Lücke wird kenntlich gemacht. Die Konsistenzprüfung mit Stand-Zähler in den Registern 58 und 59 ist unter [Registererweiterung](#registererweiterung-für-die-laufkennung) festgelegt.
+- **Kompatible Einführung und spätere Standardfelder:** Abgestimmt ist eine additive Erweiterung: bisherige Modbus-Adressen und MQTT-Topics bleiben erhalten; `masterSession` und eine stabile Nachrichtenkennung sind zunächst optionale Metadaten in `schemaVersion: 1`. Ein Altgerät bleibt live sichtbar, seine Daten ohne eindeutige Laufkennung werden jedoch nicht historisiert. Die Metadaten können später zu Pflichtfeldern des gemeinsamen Standardvertrags werden. Dafür die Vertragsversion explizit weiterentwickeln, Viewer und weitere Empfänger mitmigrieren und den Mischbetrieb prüfen; keine neuen Pflichtfelder stillschweigend in Version 1 einführen.
 - **PV-Laufenergie:** Die PV liefert einen eigenen Energiezähler in kWh. Ein neuer Master-Lauf oder PV-Prozess startet einen neuen Zählerabschnitt. Die Kennung `pvSessionId` unterscheidet PV-Prozesse; ein PV-Neustart beendet nur den alten PV-Abschnitt, nicht den gemeinsamen Master-Lauf. Die Summe der letzten gültigen Zählerstände je Abschnitt ergibt die belegte Energie des Laufs. Fehlt etwa der Schlussstand nach einem Absturz, wird die Abdeckung als möglicherweise unvollständig ausgewiesen. Der bestehende Gesamtzähler behält seine Bedeutung.
 - **Messreihen:** Je Gerätetyp ein Measurement mit mehreren Messwerten pro Gerätestand. Wetter erhält ein eigenes Measurement mit einer Reihe je Standort und Lauf. Separate Reihen je Messgröße wurden für diesen Anwendungsfall nicht gewählt, weil zusammengehörige PV-Werte gemeinsam ausgewertet werden sollen.
 - **Wiederholung:** Wiederzustellungen erzeugen keine zusätzlichen Messpunkte. Bei PV ist ein gültiger Stand zu einer neuen Gerätezeit auch bei gleichen Werten ein neuer Messpunkt. Wetter wird je Standort beim ersten Stand des Laufs, bei einer neuen beobachteten Modellstunde oder bei einer Änderung der ausgewählten Werte beziehungsweise des Modus gespeichert. Es gibt keine zusätzliche numerische Schwelle. Bei identischer virtueller Zeit bleiben beobachtete fachliche Änderungen als separate Ereignisse einzeln abfragbar; die Messzeit wird dafür nicht verschoben.
@@ -30,19 +58,71 @@
 | PV | Warum war die Einspeisung geringer als erwartet? | `einstrahlung` (W/m²), `leistungsbegrenzung`, `verschmutzung`, `alterung` (%), `nennleistung` (kW), `modultemperatur`, `aussentemperatur` (°C), `netzspannung` (V), `betriebszustand` und `fehlercode` (Codes ohne Einheit) |
 | Wetter | Welches Wetter wurde am Standort im selben Lauf veröffentlicht, und war es automatisch oder manuell? | `irradiation_w_m2` (W/m²), `temperature_c` (°C), `condition` (Wetterzustand), `mode` (automatisch/manuell), Standortkennung |
 
+| DC-Ladesäule | Wie viel Energie hat die Säule im gewählten Zeitraum aus dem Netz bezogen? | `wirkleistung` (kW, positiv = Aufnahme), `kumulierte_energie` (kWh) |
+| DC-Ladesäule | Warum wurde langsamer geladen als möglich oder ein Fahrzeug abgewiesen? | `leistungsgrenze_der_saeule` (kW), je Ladepunkt `punkt_n_zustand`, `punkt_n_leistung` (kW), `punkt_n_soc` (%), `punkt_n_temperatur` (°C), dazu `warteschlange`, `abgewiesene_fahrzeuge` (Fahrzeuge), `betriebszustand` und `fehlercode` (Codes ohne Einheit) |
+
 Tempo und Modbus-Schreibdiagnose gehören nicht zur PV-Verlaufsauswahl; Wind, Niederschlag, Bewölkung und Sonnenhöhe nicht zur ersten Wetterauswahl. Geräte-ID, Simulationszeit, Sequenz und Qualität gehören unabhängig von der Messwertauswahl zum Geräteschema.
 
-**Vorschlag zur Arbeitsteilung:** Alexanders erste Etappe definiert und prüft fachliche Messwerte nur für PV und Wetter. Der gemeinsame Nachrichtenrahmen und der Persistenzdienst sollen zusätzliche gerätespezifische Zuordnungen aufnehmen können, ohne ungeprüft sämtliche Register zu speichern. Die verantwortlichen Teammitglieder wählen und begründen die Messwerte für Batterie, DC-Ladesäule und Kühlhaus separat. Die LB05-Teamabnahme bleibt offen, bis alle vier Pflichtgeräte nachweislich in InfluxDB ankommen; Wetter ersetzt kein Pflichtgerät.
+### Feldliste DC-Ladesäule
+
+Festgelegt am 2026-12-13 von Susanne Lastowicka (Frage 24). Quelle ist der [Registerplan der Ladesäule](../../src/Devices/DualPortCharger/README.md#registerplan); die Schlüssel sind die stabilen `key`-Werte aus dem [Nachrichtenvertrag](Nachrichtenvertrag-LB03.md) (§3.2). Ladepunkt `n` ist 1 oder 2.
+
+| Schlüssel | Register | Einheit | Art | Begründung |
+|---|---|---|---|---|
+| `wirkleistung` | 4–5 | kW | Momentanwert | Netzleistung beider Ladepunkte, positiv = Aufnahme. Grundlage für Lastgang und Spitzenlast |
+| `kumulierte_energie` | 6–7 | kWh | Zähler | Bezogene Netzenergie beider Punkte, Bedeutung siehe [Zählerbedeutung](#zählerbedeutung-dc-ladesäule) |
+| `leistungsgrenze_der_saeule` | 20–21 | kW | Sollwert | Gemeinsames Budget beider Punkte (50–350 kW). Erklärt, warum zwei Fahrzeuge zusammen nicht mehr bekommen. Eine Änderung in der Pause ist ein Ereignis, kein Messpunkt |
+| `punkt_n_zustand` | 22, 29 | Code | Zustand | 0 frei, 1 angesteckt, 2 lädt, 3 fertig, 4 Störung. Zeigt Belegung und Ladevorgänge |
+| `punkt_n_leistung` | 23–24, 30–31 | kW | Momentanwert | Mittlere Netzleistung des Punkts im letzten Schritt. Zeigt, wie sich das Budget aufteilt |
+| `punkt_n_soc` | 25–26, 32–33 | % | Momentanwert | Ladezustand des Fahrzeugs. Erklärt sinkende Leistung über die Ladekurve. **Nur speichern, wenn der Punkt angesteckt, ladend oder fertig ist (Zustand 1–3).** Sonst liefert das Register 0, das ist kein Messwert, sondern eine Lücke |
+| `punkt_n_temperatur` | 27–28, 34–35 | °C | Momentanwert | Temperatur von Kabel und Stecker. Ab 60 °C wird die Leistung gedrosselt, ab 80 °C stört der Punkt |
+| `warteschlange` | 36 | Fahrzeuge | Momentanwert | Wartende Fahrzeuge. Zeigt Engpässe |
+| `abgewiesene_fahrzeuge` | 37 | Fahrzeuge | Zähler | Fahrzeuge, die nach Ablauf der Wartezeit weggefahren sind. Bedeutung wie beim Energiezähler; Sättigung bei 65535 |
+| `betriebszustand` | 2 | Code | Zustand | 0 Aus, 1 Bereit, 2 Betrieb, 3 Störung. Zeigt, ob die Säule ausgeschaltet oder gestört war |
+| `fehlercode` | 3 | Code | Zustand | Bitmaske: Bit 0 = Punkt 1 gestört, Bit 1 = Punkt 2 gestört |
+
+**Nicht gespeichert:**
+- `ein_aus` (16): steckt schon in `betriebszustand` (Aus).
+- `tempo` (14–15): beschreibt den Ablauf der Simulation, nicht die Säule.
+- `letzter_schreibfehler` und `adresse_des_letzten_schreibzugriffs` (18–19): Diagnose des Modbus-Zugriffs, kein Verlauf.
+- Laufkennung, Modellzeit, Sequenz und Qualität gehören zum gemeinsamen Geräteschema und stehen nicht in dieser Liste.
+
+#### Zählerbedeutung DC-Ladesäule
+
+- `kumulierte_energie` und `abgewiesene_fahrzeuge` zählen seit dem Start des Säulenprozesses. Sie laufen bei einem Neustart im Master und bei einem neuen Master-Prozess weiter und werden nur beim Neustart der Säule auf 0 gesetzt.
+- **Energie eines Laufs:** Innerhalb eines Laufs (`masterSession` + `runId`) bildet jeder Säulenprozess einen Abschnitt. Ein neuer Abschnitt beginnt, wenn der Zählerstand gegenüber dem vorigen Messpunkt sinkt. Je Abschnitt zählt der letzte minus den ersten gültigen Stand. Die Summe der Abschnitte ist die belegte Energie des Laufs. Energie vor dem ersten gespeicherten Punkt eines Abschnitts fehlt; die Abdeckung gilt dann als möglicherweise unvollständig.
+- **Einschränkung:** Die Säule hat keine eigene Prozesskennung wie die PV (`pvSessionId`). Ein Neustart wird nur am sinkenden Zählerstand erkannt. Liegt der neue Stand beim ersten gespeicherten Punkt schon über dem alten, bleibt der Neustart unerkannt. Bei den üblichen Abfrageintervallen von einigen Sekunden ist das unwahrscheinlich; reicht das nicht, bekommt die Säule eine eigene Prozesskennung im Registerplan.
+- Bei `uncertain/stale` oder `bad/masterLost` steht der Zähler. Ein solcher Stand ist kein bestätigter Endstand (siehe Gerätequalität).
+
+#### InfluxDB-Abbildung DC-Ladesäule
+
+Umgesetzt in `DeviceMessageMapper` und `ChargerFieldMap` ([TelemetryPersistence](../../src/TelemetryPersistence/README.md#gerätetelemetrie-lb05-phase-3)), nachgewiesen im [Ladesäulen-Nachweis](../verification/lb05-charger/README.md).
+
+| Element | Festlegung | Begründung |
+|---|---|---|
+| Bucket | Vorgesehen `Live-Sim-Data` ohne Löschfrist; bis zur Freigabe des Produktivbuckets ein separater Testbucket | Läufe sollen dauerhaft abfragbar bleiben. Eine Aufbewahrungsfrist misst InfluxDB an der realen Uhr, nicht an der Modellzeit: Ein Lauf mit virtuellem Zeitraum weit vor heute würde bei einer Frist sofort verworfen |
+| Measurement | `charger` | Je Gerätetyp ein Measurement; zusammengehörige Werte eines Gerätestands stehen in einem Punkt |
+| Tags | `device_id`, `master_session` (GUID ohne Bindestriche), `run_id` | Wenige, stabile Werte, nach denen gefiltert wird. Sitzung und Lauf trennen wiederholte Läufe über denselben virtuellen Zeitraum |
+| Fields | Feldliste oben; Float für Leistungen (kW), Energie (kWh), SOC (%), Temperaturen (°C) und Leistungsgrenze (kW); Integer für Zustände, Fehlercode und Fahrzeugzahlen; dazu `seq` (Integer), `message_id`, `quality`, `quality_reason` (Text) | Messwerte ändern sich mit jedem Punkt. `seq`, `message_id` und Qualität wären als Tag bei jeder Nachricht eine neue Reihe |
+| Einheiten | fest im Schema (Tabelle oben), nicht im Punkt; der Mapper lehnt Nachrichten mit abweichender Einheit ab | Eine Einheit je Feld; eine stille Umstellung würde alte und neue Werte vermischen |
+| Zeitstempel | `simTimeEpoch` der Nachricht, also die Modellzeit des gelesenen Gerätestands, als UTC; Auflösung ganze Sekunden, geschrieben mit Präzision Nanosekunden | Die Abfrage läuft über die virtuelle Zeit. Die reale Abfragezeit `polledAtUtc` wird nicht gespeichert |
+
+**Wiederempfang:** Die Identität eines Punkts ist Measurement + Tags + Zeitstempel. Dieselbe Nachricht erneut (Wiederzustellung, Worker-Neustart) ergibt denselben Punkt mit denselben Werten; InfluxDB überschreibt ihn ohne Änderung. Solange der Worker läuft, speichert er je Gerät und Lauf nur eine neue Modellzeit. Wiederholungen in der Pause erzeugen deshalb keinen Schreibzugriff.
+
+**Wiederholte Läufe:** Frühere Läufe bleiben erhalten. Ein neuer Lauf (`run_id`) oder ein neuer Master-Prozess (`master_session`) schreibt in eine eigene Reihe, auch bei gleichem virtuellen Zeitraum. Eine eindeutige Auswertung filtert deshalb immer auf `master_session` und `run_id`; Beispiel in [`query.flux`](../verification/lb05-charger/query.flux).
+
+**Abfragezeitraum:** `range()` in virtueller Zeit wählen, also den Zeitraum des Laufs, nicht die Wanduhr. Der Lauf beginnt beim Startzeitpunkt des Masters (`--start`).
+
+**Arbeitsteilung (abgestimmt, Frage 24):** Alexanders erste Etappe definiert und prüft fachliche Messwerte nur für PV und Wetter. Der gemeinsame Nachrichtenrahmen und der Persistenzdienst sollen zusätzliche gerätespezifische Zuordnungen aufnehmen können, ohne ungeprüft sämtliche Register zu speichern. Die verantwortlichen Teammitglieder wählen und begründen die Messwerte für Batterie, DC-Ladesäule und Kühlhaus separat. Die LB05-Teamabnahme bleibt offen, bis alle vier Pflichtgeräte nachweislich in InfluxDB ankommen; Wetter ersetzt kein Pflichtgerät.
 
 ## Offene Entwurfsfragen
 
 - **Punkt- und Ereignisidentität:** Messpunkte nach Quelle, Lauf und virtueller Zeit trennen. Stabile Ereigniskennungen für beobachtete Änderungen bei Wiederzustellung und Worker-Neustart technisch festlegen. Beim Wetter haben `simTimeUtc` (Zeit der Veröffentlichung im Modell) und `modelTimeUtc` (Stundenbeginn des Wetterwerts) unterschiedliche Bedeutung und dürfen nicht verwechselt werden.
-- **Geräte-Laufkennung:** Abbildung der Master-Sitzung im Registerblock, kompatible Erweiterung der MQTT-Nachricht und Verhalten ohne gültige Sitzung festlegen. Die Zuordnung darf nicht aus einem möglicherweise zeitlich versetzten Master-Status geraten werden. Sitzung, Laufnummer und Messzeit müssen auf denselben Modellstand bezogen sein; die bisherige Modbus-Lesung garantiert keine atomare Momentaufnahme.
 - **Speicherschema und Betrieb:** Measurements, Tags, Fields, UTC-Schreibpräzision, genaue Nachrichtenbestätigung und Nachweise ergänzen. Für das Downsampling sind Ziel-Bucket, Auslöser, Aggregationsfenster, Aggregate und der Umgang mit verspäteten Messpunkten offen. Log-Ablage, Aufbewahrungsgrenze und Zusammenfassung von Wiederholungen konkretisieren.
 
 ## Umsetzung und Abnahme
 
-1. **Gemeinsamen Vertrag abstimmen.** Belegung der zusätzlichen Modbus-Register, Bindung der Master-Sitzung an den Modellstand und Regeln für Altgeräte abstimmen. Bestehende Registeradressen und der Viewer-Pfad bleiben erhalten. Im Test einen Master-Prozesswechsel bei gleicher Laufnummer prüfen.
+1. **Gemeinsamen Vertrag umsetzen.** Die am 2026-12-13 abgestimmte Registererweiterung, die Bindung der Master-Sitzung an den Modellstand und die Regeln für Altgeräte umsetzen. Bestehende Registeradressen und der Viewer-Pfad bleiben erhalten. Im Test einen Master-Prozesswechsel bei gleicher Laufnummer prüfen.
 2. **Persistenz und Pflichtnachweise zuerst.** Eigenständigen Worker, Bucket und automatische Verdichtung mit PV, Wetter und den übrigen Pflichtgeräten umsetzen. Abnahme: alle vier Pflichtgeräte abfragen; eine echte Nachricht bis zum InfluxDB-Punkt verfolgen; denselben Punkt nach Containerneustart mit unverändertem Volume abfragen; DB-Ausfall, fehlende Quittung nach erfolgreichem Schreiben und Wiederverbindung prüfen. Zusätzlich PV-Prozesswechsel, beobachtete Änderungen in der Pause und Aggregation ohne doppelte Energie prüfen.
 3. **Leitstand, Swagger und Export ergänzen.** Fehler und Wiederanlauf in der Fehlerdiagnose aus demselben Betriebslog anzeigen. Für dieselbe PV und denselben Zeitraum Werte und Lücken in gespeicherter Abfrage, UI und API vergleichen. Beim Export sicherstellen, dass ein vollständiger Lauf alle verfügbaren Punkte und Ereignisse enthält, aber keine Daten eines zweiten Laufs mit identischer Modellzeit. Swagger lokal ohne CDN prüfen.
 

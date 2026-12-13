@@ -41,8 +41,11 @@ public sealed class ModbusDeviceServerTests : IDisposable
         _server.Dispose();
     }
 
-    private static HeaderValues Header(DateTime? modelTime = null, int run = 1, bool on = true) =>
-        new(OperatingState.Running, 0, 42.5, 123.25, on, modelTime ?? new DateTime(2026, 1, 15, 6, 5, 0), run);
+    private static readonly Guid MasterA = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+    private static readonly Guid MasterB = Guid.Parse("f0e1d2c3-b4a5-9687-7869-5a4b3c2d1e0f");
+
+    private static HeaderValues Header(DateTime? modelTime = null, int run = 1, bool on = true, Guid? session = null, double power = 42.5) =>
+        new(OperatingState.Running, 0, power, 123.25, on, modelTime ?? new DateTime(2026, 1, 15, 6, 5, 0), run, session);
 
     private static int FreePort()
     {
@@ -213,6 +216,118 @@ public sealed class ModbusDeviceServerTests : IDisposable
     }
 
     [Fact]
+    public void MasterSession_StandsInRegisters50To57_WithMatchingStateCounters()
+    {
+        _server.Publish(Header(session: MasterA), _time);
+
+        var registers = Read(0, CommonRegisters.TotalRegisters);
+        Assert.Equal(MasterA, RegisterCodec.DecodeGuid(registers.AsSpan(CommonRegisters.MasterSession, 8)));
+        Assert.Equal(0x0011, registers[CommonRegisters.MasterSession]);               // Textform, höherwertiges Byte zuerst
+        Assert.NotEqual(0, registers[CommonRegisters.StateCounterBegin]);
+        Assert.Equal(registers[CommonRegisters.StateCounterBegin], registers[CommonRegisters.StateCounterEnd]);
+        Assert.Equal(_server.StateCounter, registers[CommonRegisters.StateCounterEnd]);
+    }
+
+    [Fact]
+    public void WithoutSession_Registers50To57StayZero_LikeAnOldDevice()
+    {
+        var session = Read(CommonRegisters.MasterSession, CommonRegisters.MasterSessionCount);
+
+        Assert.All(session, word => Assert.Equal(0, word));
+    }
+
+    [Fact]
+    public void StateCounter_GrowsOnlyWhenRegisterContentChanges()
+    {
+        _server.Publish(Header(session: MasterA), _time);
+        ushort before = _server.StateCounter;
+
+        _server.Publish(Header(session: MasterA), _time);                             // gleicher Stand (z. B. Pause)
+        Assert.Equal(before, _server.StateCounter);
+
+        _server.Publish(Header(session: MasterA, power: 43), _time);                  // gleiche Modellzeit, anderer Wert
+        Assert.Equal((ushort)(before + 1), _server.StateCounter);
+        Assert.Equal(_server.StateCounter, Read(CommonRegisters.StateCounterBegin, 2)[1]);
+    }
+
+    [Fact]
+    public void AcceptedClientWrite_AdvancesStateCounter()
+    {
+        ushort before = _server.StateCounter;
+
+        WriteFloat(Limit, 200f);
+        Assert.NotNull(WaitForCommand());
+
+        var counters = Read(CommonRegisters.StateCounterBegin, 2);
+        Assert.Equal(counters[0], counters[1]);
+        Assert.NotEqual(before, counters[0]);
+    }
+
+    [Fact]
+    public void NewMasterWithSameRunAndModelTime_IsANewSequence()
+    {
+        _server.Publish(Header(session: MasterA), _time);
+        ushort first = Read(CommonRegisters.Sequence, 1)[0];
+
+        _server.Publish(Header(session: MasterB), _time);                             // neuer Master beginnt wieder bei Lauf 1
+
+        Assert.Equal((ushort)(first + 1), Read(CommonRegisters.Sequence, 1)[0]);
+        Assert.Equal(MasterB, RegisterCodec.DecodeGuid(Read(CommonRegisters.MasterSession, 8)));
+    }
+
+    [Fact]
+    public void ExtensionRegisters_AreNotWritable()
+    {
+        _client.WriteMultipleRegisters(CommonRegisters.MasterSession, [1, 2]);
+
+        Assert.Equal(0, Read(CommonRegisters.MasterSession, 1)[0]);
+        Assert.Equal((ushort)WriteError.NotWritable, Read(CommonRegisters.LastWriteError, 1)[0]);
+    }
+
+    /// <summary>
+    /// Das Gerät wechselt ständig zwischen zwei Ständen (Master A/Lauf 1 und Master B/Lauf 2 mit anderer Zeit und Leistung),
+    /// während ein Client 0–59 liest. Jede Lesung muss einen der beiden Stände vollständig zeigen, nie eine Mischung.
+    /// </summary>
+    [Fact]
+    public void ConcurrentPublishAndRead_NeverMixesTwoStates()
+    {
+        var timeA = new DateTime(2026, 1, 15, 6, 5, 0);
+        var timeB = new DateTime(2026, 7, 1, 12, 0, 0);
+        bool stop = false;
+        // Eigener Thread wie der Simulationsthread eines Geräts
+        var writer = new Thread(() =>
+        {
+            bool a = true;
+            while (!Volatile.Read(ref stop))
+            {
+                _server.Publish(a ? Header(timeA, 1, session: MasterA, power: 10) : Header(timeB, 2, session: MasterB, power: 20), _time);
+                a = !a;
+            }
+        });
+        writer.Start();
+
+        try
+        {
+            for (int i = 0; i < 300; i++)
+            {
+                var r = Read(0, CommonRegisters.TotalRegisters);
+                var session = RegisterCodec.DecodeGuid(r.AsSpan(CommonRegisters.MasterSession, 8));
+                var time = RegisterCodec.FromSeconds(RegisterCodec.DecodeUInt32(r[CommonRegisters.ModelTime], r[CommonRegisters.ModelTime + 1]));
+                float power = RegisterCodec.DecodeFloat32(r[CommonRegisters.ActivePower], r[CommonRegisters.ActivePower + 1]);
+                var state = (session, r[CommonRegisters.RunId], time, power);
+
+                Assert.Equal(r[CommonRegisters.StateCounterBegin], r[CommonRegisters.StateCounterEnd]);
+                Assert.True(state == (MasterA, (ushort)1, timeA, 10f) || state == (MasterB, (ushort)2, timeB, 20f), $"gemischter Stand: {state}");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            writer.Join();
+        }
+    }
+
+    [Fact]
     public void Start_OnBusyPort_ThrowsIOException()
     {
         using var second = new ModbusDeviceServer(_server.Options, Plan, "X-1");
@@ -237,6 +352,17 @@ public class RegisterCodecTests
         var registers = RegisterCodec.EncodeUInt32(0x12345678);
         Assert.Equal(new ushort[] { 0x1234, 0x5678 }, registers);
         Assert.Equal(0x12345678u, RegisterCodec.DecodeUInt32(registers[0], registers[1]));
+    }
+
+    [Fact]
+    public void Guid_RoundTrips_InTextOrderWithHighByteFirst()
+    {
+        var session = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+
+        var registers = RegisterCodec.EncodeGuid(session);
+
+        Assert.Equal(new ushort[] { 0x0011, 0x2233, 0x4455, 0x6677, 0x8899, 0xAABB, 0xCCDD, 0xEEFF }, registers);
+        Assert.Equal(session, RegisterCodec.DecodeGuid(registers));
     }
 
     [Fact]

@@ -6,5 +6,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MQTTnet" />
     <ProjectReference Include="../Shared.Config/Shared.Config.csproj" />
+    <InternalsVisibleTo Include="TelemetryPersistence.Tests" />
   </ItemGroup>
 </Project>

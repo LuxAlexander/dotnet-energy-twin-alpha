@@ -58,6 +58,41 @@ public sealed class GatewayAgainstDeviceTests : IDisposable
         Assert.Equal(Contract.DeviceState.Online, outcome.StatusChange?.State);
     }
 
+    /// <summary>
+    /// Abnahme Frage 22 über Modbus: Das Gerät rechnet erst mit Master A, dann mit Master B, beide Lauf 1 und gleiche
+    /// Modellzeit. Das Gateway liest weiter; keine Nachricht von B trägt die Kennung von A.
+    /// </summary>
+    [Fact]
+    public void MasterChangeWithSameRun_IsReadWithTheNewSession()
+    {
+        var masterA = Guid.NewGuid();
+        var masterB = Guid.NewGuid();
+        using var poller = NewPoller();
+
+        _server.Publish(new HeaderValues(OperatingState.Running, 0, 42.5, 123.25, true, ModelTime, 1, masterA), _time);
+        var fromA = Assert.IsType<MeasurementMessage>(poller.Poll(DateTimeOffset.UtcNow).Message);
+        _server.Publish(new HeaderValues(OperatingState.Running, 0, 42.5, 123.25, true, ModelTime, 1, masterB), _time);
+        var fromB = Assert.IsType<MeasurementMessage>(poller.Poll(DateTimeOffset.UtcNow).Message);
+
+        Assert.Equal(masterA, fromA.MasterSession);
+        Assert.Equal(masterB, fromB.MasterSession);
+        Assert.Equal((1, 1), (fromA.RunId, fromB.RunId));
+        Assert.NotEqual(fromA.Seq, fromB.Seq);
+        Assert.DoesNotContain(masterA.ToString("N"), fromB.MessageId);
+        Assert.Equal(0, poller.InconsistentReads);
+    }
+
+    [Fact]
+    public void DeviceWithoutSession_IsPublishedWithoutRunIdentity()
+    {
+        using var poller = NewPoller();
+
+        var message = Assert.IsType<MeasurementMessage>(poller.Poll(DateTimeOffset.UtcNow).Message);
+
+        Assert.Null(message.MasterSession);
+        Assert.Null(message.MessageId);
+    }
+
     [Fact]
     public void DeviceLost_GivesOfflineStatusWithoutMeasurements_ThenRecovers()
     {

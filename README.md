@@ -43,12 +43,21 @@ Leere Zuständigkeitsfelder bleiben unzugeteilt.
 | Eigener Skill `probelauf` | Dominik Zach | [`skills/probelauf/README.md`](skills/probelauf/README.md), [Anwendungsnachweis](docs/nachweise/2026-11-08-probelauf-skill/README.md) |
 | Eigener Skill `doku-sync` | Dominik Zach | [`skills/doku-sync/README.md`](skills/doku-sync/README.md) |
 
-## LB05: Zeitreihen-Pilot
+## LB05: Telemetrie als Zeitreihe
 
-[`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker für den Wetterpilot.
-Der [isolierte Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den Weg Wetter → RabbitMQ → InfluxDB.
-Die gemeinsame Geräte-Schnittstelle und der Pflichtnachweis für alle vier Feldgeräte bleiben offen.
-[Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md) und [Teamabstimmung](docs/planing/LB05-Teamabstimmung.md) beschreiben den Ausbau.
+[`TelemetryPersistence`](src/TelemetryPersistence/README.md) ist ein separat startbarer .NET-10-Worker. Er liest Wetter- und
+Gerätetelemetrie aus RabbitMQ und schreibt sie nach InfluxDB.
+Der [Wetter-Probelauf](docs/verification/lb05-weather-pilot/README.md) belegt den optionalen Weg Wetter → RabbitMQ → InfluxDB.
+Der [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) belegt den Pflichtweg Modbus → Gateway → RabbitMQ → InfluxDB
+für die DC-Ladesäule, einschließlich Datenbank-Neustart und ungültiger Nachricht. Der Nachweis für alle vier Feldgeräte bleibt offen.
+Vertrag und Schema: [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md); Stand der Arbeiten: [Umsetzungsplan](docs/planing/LB05-Umsetzungsplan.md).
+
+| Beitrag LB05 | Verantwortlich | Stand | Dokumentation |
+|---|---|---|---|
+| Worker-Gerüst, InfluxDB-Schreibadapter, Wetter-Zuordnung | Alexander Lux | umgesetzt | [TelemetryPersistence](src/TelemetryPersistence/README.md), [Wetter-Nachweis](docs/verification/lb05-weather-pilot/README.md) |
+| PV-Laufenergie, PV-Zuordnung | Alexander Lux | offen | [Zeitreihenvertrag](docs/contracts/Zeitreihenvertrag-LB05.md#messwertauswahl) |
+| Laufkennung in Modbus 50–59, Gateway-Felder `masterSession`/`messageId`, gemeinsamer Geräte-Mapper, Feldliste und Zuordnung der DC-Ladesäule | Susanne Lastowicka | umgesetzt und nachgewiesen | [Modbus.Contracts](src/Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05), [Nachrichtenvertrag](docs/contracts/Nachrichtenvertrag-LB03.md), [Feldliste und Schema](docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule), [Ladesäulen-Nachweis](docs/verification/lb05-charger/README.md) |
+| InfluxDB-Schema, Wiederholung bei Schreibfehlern, Batterie- und Kühlhaus-Zuordnung (Vorschlag der Teamabstimmung) | Dominik Zach | offen | [Teamabstimmung](docs/planing/LB05-Teamabstimmung.md) |
 
 ## LB03 starten
 
@@ -110,6 +119,7 @@ tests/
   ModbusDiagnosticClient.Tests/  Client gegen echten Modbus-Server (28)
   Weather.Tests/            Reproduzierbarkeit, Regionalmodelle und Optionen (18 Prüffälle; aktueller Lauf offen)
   ModbusRabbitGateway.Tests/  Gateway: Dekodierung, Qualität, Schlüssel, Optionen, gegen echten Modbus-Server
+  TelemetryPersistence.Tests/ LB05: Geräte-Mapper und Ladesäulen-Zuordnung (30)
 ```
 
 Die Projekte bilden getrennte Bibliotheksschichten: `SimCore.Contracts` ist abhängigkeitsfrei; `SimCore.Time`
@@ -189,7 +199,7 @@ Die Geräte verbinden sich beim Start mit `127.0.0.1:5100` und wiederholen das a
 |---|---|---|---|
 | Zeitverteilung Master → Geräte | TCP, JSON je Zeile | `127.0.0.1:5100` | [`src/SimCore.TimeSync/README.md`](src/SimCore.TimeSync/README.md) |
 | Wetter für Geräte | HTTP GET `/weather`, Standortkatalog `/locations` | `http://127.0.0.1:8080` | [`src/WeatherSimulator/README.md`](src/WeatherSimulator/README.md) |
-| Geräteregister | Modbus TCP, Holding Registers | `127.0.0.1:1502` ff. | Registerplan im README des jeweiligen Geräts |
+| Geräteregister | Modbus TCP, Holding Registers 0–59 | `127.0.0.1:1502` ff. | Registerplan im README des jeweiligen Geräts, Laufkennung 50–59 in [`Modbus.Contracts`](src/Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05) |
 | Geräte-/Wetterdaten für Viewer | MQTT über RabbitMQ | `127.0.0.1:1883` | [Gerätevertrag](docs/Nachrichtenvertrag-LB03.md), [Wettervertrag](docs/Wetter-Nachrichtenvertrag-LB03.md) |
 
 **Registerkopf (Adressen 0–19) für alle Geräte:** Typ, Geräte-Nummer, Zustand, Fehlercode, Leistung (Float32, positiv = Aufnahme),
@@ -219,7 +229,12 @@ dotnet test tests/FieldDevices.Tests
 dotnet test tests/ModbusDiagnosticClient.Tests
 dotnet test tests/Weather.Tests
 dotnet test tests/ModbusRabbitGateway.Tests
+dotnet test tests/TelemetryPersistence.Tests
+dotnet test tests/SimulationMaster.Tests
 ```
+
+Letzter Lauf aller acht Projekte am **2026-12-13**, einzeln: alle grün (Devices.Common 59, FieldDevices 62,
+ModbusDiagnosticClient 28, ModbusRabbitGateway 58, SimCore 65, SimulationMaster 11, TelemetryPersistence 30, Weather 18).
 
 Die Testprojekte werden **einzeln** gestartet: Mehrere binden echte TCP-Ports, deshalb kann `dotnet test EnergyTwin.sln`
 wegen konkurrierender Ports scheitern. Letzter dokumentierter Gesamtstand am **2026-11-08: 258/258**, siehe

@@ -16,6 +16,35 @@ public static class RegisterCodec
 
     public static float DecodeFloat32(ushort high, ushort low) => BitConverter.UInt32BitsToSingle(DecodeUInt32(high, low));
 
+    /// <summary>
+    /// Guid → 8 Register. Bytes in der Reihenfolge der Textform (RFC 4122, Big-Endian), je Register zwei Bytes,
+    /// höherwertiges Byte zuerst: <c>0011…eeff</c> steht als 0x0011 im ersten Register.
+    /// </summary>
+    public static ushort[] EncodeGuid(Guid value)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        value.TryWriteBytes(bytes, bigEndian: true, out _);
+        var registers = new ushort[8];
+        for (int i = 0; i < registers.Length; i++)
+            registers[i] = (ushort)((bytes[2 * i] << 8) | bytes[2 * i + 1]);
+        return registers;
+    }
+
+    /// <summary>8 Register → Guid (Umkehrung von <see cref="EncodeGuid"/>).</summary>
+    public static Guid DecodeGuid(ReadOnlySpan<ushort> registers)
+    {
+        if (registers.Length < 8)
+            throw new ArgumentException("Eine Guid braucht 8 Register.", nameof(registers));
+
+        Span<byte> bytes = stackalloc byte[16];
+        for (int i = 0; i < 8; i++)
+        {
+            bytes[2 * i] = (byte)(registers[i] >> 8);
+            bytes[2 * i + 1] = (byte)registers[i];
+        }
+        return new Guid(bytes, bigEndian: true);
+    }
+
     /// <summary>Technischer Wert → Registerinhalt (gerundet auf den Datentyp).</summary>
     public static ushort[] Encode(RegisterDefinition definition, double value)
     {

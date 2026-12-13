@@ -18,6 +18,7 @@ public sealed class DeviceTracker
 {
     public long PublishSeq { get; internal set; }
     public int? LastRunId { get; internal set; }
+    public Guid? LastMasterSession { get; internal set; }
     public int? LastSeq { get; internal set; }
     public string? LastSimTime { get; internal set; }
 
@@ -32,11 +33,29 @@ public sealed record BuildResult(MeasurementMessage? Message, string? Error)
 }
 
 /// <summary>
-/// Dekodiert die Register 0–49 eines Geräts nach seinem Registerplan zu einer <see cref="MeasurementMessage"/>
+/// Dekodiert die Register 0–59 eines Geräts nach seinem Registerplan zu einer <see cref="MeasurementMessage"/>
 /// (Nachrichtenvertrag §3). Keine Ein-/Ausgabe, keine Uhr: die Abfragezeit kommt als Parameter.
+/// Die Laufkennung aus 50–59 (Zeitreihenvertrag LB05) ist optional: Fehlt sie, entsteht die Nachricht wie bisher.
 /// </summary>
 public static class MessageBuilder
 {
+    /// <summary>
+    /// Stimmen Anfang und Ende des Stand-Zählers (Register 58/59) überein? Kürzere Lesungen (Altgerät ohne Register 50–59)
+    /// gelten als konsistent, sie tragen ohnehin keine Laufkennung.
+    /// </summary>
+    public static bool IsConsistent(ReadOnlySpan<ushort> registers) =>
+        registers.Length < CommonRegisters.TotalRegisters
+        || registers[CommonRegisters.StateCounterBegin] == registers[CommonRegisters.StateCounterEnd];
+
+    /// <summary>Master-Sitzung aus Register 50–57; <c>null</c> ohne Erweiterung, bei 0 oder bei inkonsistenter Lesung.</summary>
+    public static Guid? MasterSession(ReadOnlySpan<ushort> registers)
+    {
+        if (registers.Length < CommonRegisters.TotalRegisters || !IsConsistent(registers))
+            return null;
+        var session = RegisterCodec.DecodeGuid(registers.Slice(CommonRegisters.MasterSession, CommonRegisters.MasterSessionCount));
+        return session == Guid.Empty ? null : session;
+    }
+
     /// <summary>Register, die im Umschlag der Nachricht stehen oder nur Befehle sind (§3.2); nicht als Messwert.</summary>
     private static readonly HashSet<int> NotMeasurements =
     [
@@ -51,7 +70,7 @@ public static class MessageBuilder
     public static BuildResult Build(DeviceEndpoint device, ReadOnlySpan<ushort> registers, DateTimeOffset polledAt,
         DeviceTracker tracker, QualitySettings settings)
     {
-        if (registers.Length < CommonRegisters.TotalRegisters)
+        if (registers.Length < CommonRegisters.LegacyRegisters)
             return BuildResult.Failed($"Antwort zu kurz: {registers.Length} statt {CommonRegisters.TotalRegisters} Register.");
 
         ushort rawType = registers[CommonRegisters.DeviceType];
@@ -73,7 +92,12 @@ public static class MessageBuilder
         bool running = registers[CommonRegisters.SimulationRunning] == 1;
         double speed = RegisterCodec.DecodeFloat32(registers[CommonRegisters.Speed], registers[CommonRegisters.Speed + 1]);
 
-        bool changed = tracker.LastSeq != seq || tracker.LastRunId != runId;
+        var masterSession = MasterSession(registers);
+        string? messageId = masterSession is { } session
+            ? $"{device.DeviceId}:{session:N}:{runId}:{epoch}:{registers[CommonRegisters.StateCounterBegin]}"
+            : null;
+
+        bool changed = tracker.LastSeq != seq || tracker.LastRunId != runId || tracker.LastMasterSession != masterSession;
         if (changed)
             tracker.LastChangeAt = polledAt;
 
@@ -102,12 +126,13 @@ public static class MessageBuilder
         string simTime = Contract.FormatSimTime(RegisterCodec.FromSeconds(epoch));
         tracker.PublishSeq++;
         tracker.LastRunId = runId;
+        tracker.LastMasterSession = masterSession;
         tracker.LastSeq = seq;
         tracker.LastSimTime = simTime;
 
         return new BuildResult(new MeasurementMessage(
             Contract.SchemaVersion, device.DeviceId, type.ToString(), simTime, epoch, runId, seq, tracker.PublishSeq,
-            Contract.FormatUtc(polledAt), quality, reason, measurements), null);
+            Contract.FormatUtc(polledAt), quality, reason, measurements, masterSession, messageId), null);
     }
 
     /// <summary>Qualitätsstatus nach Vertrag §3.1, schwerster Grund zuerst.</summary>

@@ -1,6 +1,6 @@
 # LB05 – Vorschläge für die Teamabstimmung
 
-**Status:** Gesprächsvorlage für Team Alpha, keine Teamfreigabe. Fachliche Entscheidungen für PV und Wetter stehen im [LB05-Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md); Begründung und Alternativen in [ADR-0016](ADR-Alexander.md#adr-0016).
+**Status:** Die Fragen 22–24 hat das Team am 2026-12-13 wie vorgeschlagen angenommen. Die Entscheidungen und die Registerbelegung stehen im [Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md#teamentscheidungen-vom-2026-12-13). Die Arbeitsteilung weiter unten bleibt ein Vorschlag. Fachliche Entscheidungen für PV und Wetter stehen im [LB05-Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md); Begründung und Alternativen in [ADR-0016](ADR-Alexander.md#adr-0016).
 
 ## Drei Fragen an das Team
 

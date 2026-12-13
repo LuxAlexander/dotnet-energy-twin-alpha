@@ -38,6 +38,18 @@ public sealed class MessageBuilderTests
         return r;
     }
 
+    private static readonly Guid MasterA = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+    private static readonly Guid MasterB = Guid.Parse("f0e1d2c3-b4a5-9687-7869-5a4b3c2d1e0f");
+
+    /// <summary>Register 50–59 eines Geräts mit Laufkennung (LB05).</summary>
+    private static ushort[] WithSession(ushort[] registers, Guid session, ushort counterBegin = 7, ushort counterEnd = 7)
+    {
+        RegisterCodec.EncodeGuid(session).CopyTo(registers, CommonRegisters.MasterSession);
+        registers[CommonRegisters.StateCounterBegin] = counterBegin;
+        registers[CommonRegisters.StateCounterEnd] = counterEnd;
+        return registers;
+    }
+
     private static void SetFloat(ushort[] registers, int address, float value)
     {
         var words = RegisterCodec.EncodeFloat32(value);
@@ -179,6 +191,65 @@ public sealed class MessageBuilderTests
         Assert.Null(message.Measurements.Single(m => m.Key == "wirkleistung").Value);
         Assert.Equal(("uncertain", "invalidValue"), (message.Quality, message.QualityReason));
         Assert.Contains("\"value\":null", MessageJson.Serialize(message));   // gültiges JSON trotz NaN
+    }
+
+    [Fact]
+    public void RunIdentity_FromRegisters50To59_GivesMasterSessionAndStableMessageId()
+    {
+        var registers = WithSession(ChargerRegisters(), MasterA);
+
+        var first = Build(registers);
+        var again = Build(registers);                                       // gleicher Stand erneut gelesen (z. B. Pause)
+
+        Assert.Equal(MasterA, first.MasterSession);
+        Assert.Equal("DC-01:00112233445566778899aabbccddeeff:1:1768456800:7", first.MessageId);
+        Assert.Equal(first.MessageId, again.MessageId);
+        using var doc = JsonDocument.Parse(MessageJson.Serialize(first));
+        Assert.Equal("00112233-4455-6677-8899-aabbccddeeff", doc.RootElement.GetProperty("masterSession").GetString());
+    }
+
+    [Fact]
+    public void OldDevice_WithoutRunIdentity_StaysVisible_WithoutOptionalFields()
+    {
+        var zeros = Build(ChargerRegisters());                              // Register 50–59 = 0
+        var legacy = Build(ChargerRegisters()[..CommonRegisters.LegacyRegisters]);   // Gerät liefert nur 0–49
+
+        foreach (var message in new[] { zeros, legacy })
+        {
+            Assert.Null(message.MasterSession);
+            Assert.Null(message.MessageId);
+            Assert.Equal("good", message.Quality);                          // Live-Pfad unverändert
+            string json = MessageJson.Serialize(message);
+            Assert.DoesNotContain("masterSession", json);
+            Assert.DoesNotContain("messageId", json);
+        }
+    }
+
+    [Fact]
+    public void InconsistentRead_HasNoRunIdentity()
+    {
+        var registers = WithSession(ChargerRegisters(), MasterA, counterBegin: 8, counterEnd: 7);
+
+        Assert.False(MessageBuilder.IsConsistent(registers));
+        var message = Build(registers);
+        Assert.Null(message.MasterSession);
+        Assert.Null(message.MessageId);
+    }
+
+    /// <summary>Abnahme Frage 22: Master A, Lauf 1 → Master B, Lauf 1 mit gleicher Zeit und Sequenz bleibt unterscheidbar.</summary>
+    [Fact]
+    public void NewMasterWithSameRun_IsAChange_AndGetsDifferentMessageId()
+    {
+        var tracker = new DeviceTracker();
+        var fromA = Build(WithSession(ChargerRegisters(speed: 600), MasterA), tracker, Now);
+        // 7 s × 600 = 70 min ohne neue Sequenz wäre „stale“ – der Master-Wechsel zählt aber als Änderung
+        var fromB = Build(WithSession(ChargerRegisters(speed: 600), MasterB), tracker, Now.AddSeconds(7));
+
+        Assert.Equal((1, 1), (fromA.RunId, fromB.RunId));
+        Assert.Equal(fromA.Seq, fromB.Seq);
+        Assert.Equal(MasterB, fromB.MasterSession);
+        Assert.NotEqual(fromA.MessageId, fromB.MessageId);
+        Assert.Equal("running", fromB.QualityReason);
     }
 
     [Fact]

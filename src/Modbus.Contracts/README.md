@@ -1,7 +1,8 @@
 # Modbus.Contracts
 
 **Zweck:** Vertrag der Modbus-Register aller Geräte: gemeinsamer Registerkopf (Adressen 0–19), Bereich für gerätespezifische
-Register (20–49), Datentypen und Codierung, `RegisterPlan` mit Prüfung und Markdown-Ausgabe. Keine Netzwerkabhängigkeit.
+Register (20–49), Laufkennung (50–59, LB05), Datentypen und Codierung, `RegisterPlan` mit Prüfung und Markdown-Ausgabe.
+Keine Netzwerkabhängigkeit.
 **Verantwortlich:** Susanne Lastowicka
 **Basis aus LB01:** –
 
@@ -9,12 +10,12 @@ Register (20–49), Datentypen und Codierung, `RegisterPlan` mit Prüfung und Ma
 
 | Klasse | Aufgabe |
 |---|---|
-| `CommonRegisters` | Adressen und Definitionen des Kopfs 0–19, Bereichsgrenzen (`SpecificStart` 20, `SpecificEnd` 50) |
+| `CommonRegisters` | Adressen und Definitionen des Kopfs 0–19, Bereichsgrenzen (`SpecificStart` 20, `SpecificEnd` 50), Laufkennung (`MasterSession` 50, `StateCounterBegin` 58, `StateCounterEnd` 59), `TotalRegisters` 60, `LegacyRegisters` 50 |
 | `RegisterDefinition` | Ein Eintrag: Adresse, Name, Typ (`UInt16`, `UInt32`, `Float32`), Zugriff, Einheit, Skalierung, Schreibbereich, `Labels` (Klartext zu Zahlenwerten); `Validate(wert)` |
 | `ChargerRegisters`, `PvRegisters`, `BatteryRegisters`, `KuehlhausRegisters` | Adressen und `RegisterPlan` der Geräte (Säule 20–37, PV 20–38, Batterie 20–43, Kühlhaus 20–31); gemeinsam von Gerät und Diagnose-Client benutzt |
 | `RegisterPlans` | `For(DeviceType)` liefert den Plan zum Gerätetyp (Charger, PV, Batterie, Industrieverbraucher); weitere Gerätetypen dort eintragen; Wind (Typ 4) hat derzeit keinen Plan |
 | `RegisterPlan` | Kopf + gerätespezifische Register; prüft Überschneidungen, `Find(adresse)`, `ToMarkdown()` für die Geräte-README |
-| `RegisterCodec` | Wert ↔ Register: Float32/UInt32 Big-Endian, höherwertiges Wort zuerst; Modellzeit als Sekunden seit 1970 |
+| `RegisterCodec` | Wert ↔ Register: Float32/UInt32 Big-Endian, höherwertiges Wort zuerst; Modellzeit als Sekunden seit 1970; Guid ↔ 8 Register (`EncodeGuid`/`DecodeGuid`) |
 | `DeviceType`, `OperatingState`, `TimeStatus`, `WriteError` | Enums der Kopfregister |
 
 ## Gemeinsamer Registerkopf (Holding Registers, 0-basierte Protokolladressen)
@@ -37,6 +38,20 @@ Register (20–49), Datentypen und Codierung, `RegisterPlan` mit Prüfung und Ma
 | 17 | Fehler zurücksetzen (Schreiben von 1) | UInt16 | lesen/schreiben |
 | 18 | Letzter Schreibfehler (0 ok, 1 nicht beschreibbar, 2 ungültiger Wert, 3 unvollständig) | UInt16 | lesen |
 | 19 | Adresse des letzten Schreibzugriffs | UInt16 | lesen |
+
+## Laufkennung (Holding Registers 50–59, LB05)
+
+Abgestimmt am 2026-12-13 im [Zeitreihenvertrag](../../docs/contracts/Zeitreihenvertrag-LB05.md#registererweiterung-für-die-laufkennung).
+Die Register gehören nicht zum `RegisterPlan`, sind nur lesbar und werden von `ModbusDeviceServer` (`src/Devices.Common`) gefüllt.
+
+| Adresse | Name | Typ | Zugriff |
+|---|---|---|---|
+| 50–57 | Master-Sitzung des dargestellten Stands (Guid, Bytes in Textreihenfolge, je Register höherwertiges Byte zuerst; alle 0 = keine Sitzung) | 8 × UInt16 | lesen |
+| 58 | Stand-Zähler Anfang (wächst bei jeder Änderung des Registerinhalts, 0 wird übersprungen) | UInt16 | lesen |
+| 59 | Stand-Zähler Ende (gleich Register 58, wenn der Stand vollständig ist) | UInt16 | lesen |
+
+Beispiel: Sitzung `00112233-4455-6677-8899-aabbccddeeff` steht als `0x0011, 0x2233, …, 0xEEFF` in 50–57.
+Ein Gerät, das keine Sitzung übergibt, liefert in 50–57 nur Nullen und gilt als Altgerät: Es bleibt live sichtbar, wird aber nicht historisiert.
 
 Mindestanforderungen der Aufgabenstellung (Betriebszustand, Fehlercode, Wirkleistung, Energie, Zeit/Sequenz, Ein/Aus, Sollwert,
 Reset) sind damit abgedeckt; der Sollwert liegt im gerätespezifischen Bereich ab 20. Jedes Gerät belegt dort mindestens drei Werte.

@@ -46,7 +46,7 @@ fertiges MQTT-Werkzeug kann als Viewer dienen; Topics bilden Gerät und Nachrich
 | ID | Anforderung |
 |---|---|
 | FA-GW-01 | Geräte über konfigurierbare Geräte-ID, Host, Port und Unit-ID anbinden (`--device ID=host:port[/unit]`, mehrfach). |
-| FA-GW-02 | Je Gerät Register 0–49 in einer Anfrage lesen und Kopf sowie gerätespezifische Register nach dem Registerplan (`RegisterPlans.For`) dekodieren. |
+| FA-GW-02 | Je Gerät Register 0–59 in einer Anfrage lesen (Altgeräte 0–49) und Kopf sowie gerätespezifische Register nach dem Registerplan (`RegisterPlans.For`) dekodieren. |
 | FA-GW-03 | Prüfen, ob das richtige Gerät antwortet (Gerätetyp aus dem ID-Kürzel, Geräte-Nummer aus der ID); sonst Dekodierfehler, keine Messwerte. |
 | FA-GW-04 | Abfrage- und Veröffentlichungsintervall konfigurierbar (`--interval`, Standard 1 s; jede gültige Lesung wird veröffentlicht). |
 | FA-GW-05 | Als Messzeitpunkt die **aus dem Gerät gelesene** virtuelle Zeit verwenden (`simTime`); die reale Abfragezeit getrennt mitschicken (`polledAtUtc`). |
@@ -56,6 +56,7 @@ fertiges MQTT-Werkzeug kann als Viewer dienen; Topics bilden Gerät und Nachrich
 | FA-GW-09 | Status von Gateway und Geräten bei Änderung und zusätzlich alle 30 s (`--status-repeat`) senden. |
 | FA-GW-10 | Kontrolliert beenden (`Q`/Strg+C): Gateway-Status `offline` senden, Verbindungen trennen. Bei Absturz setzt der Broker `offline` (Last Will). |
 | FA-GW-11 | Ohne Broker betreibbar (`--console`) für Tests und Fehlersuche. |
+| FA-GW-12 | **LB05:** Laufkennung aus Register 50–59 übernehmen: `masterSession` und `messageId` als optionale Felder; bei ungleichen Stand-Zählern einmal neu lesen, sonst ohne Laufkennung veröffentlichen und `LÜCKE` melden. Siehe Abschnitt 10. |
 
 ### 3.2 Viewer (Alexander Lux)
 
@@ -112,8 +113,8 @@ Verbindlich: [`docs/Nachrichtenvertrag-LB03.md`](Nachrichtenvertrag-LB03.md). Ku
 ## 7. Randbedingungen
 
 .NET 10, gemeinsame Solution, 0 Warnungen · async/await und `CancellationToken` durchgängig; EasyModbus ist synchron
-(begründete Bibliotheksgrenze) · keine Secrets im Repo · kein Internet zur Laufzeit · keine atomare Lesung über mehrere
-Register (Einschränkung im Vertrag §6 dokumentiert).
+(begründete Bibliotheksgrenze) · keine Secrets im Repo · kein Internet zur Laufzeit · konsistente Lesung über mehrere
+Register erst seit LB05 und nur mit aktuellem `Devices.Common` (Vertrag §6).
 
 ## 8. Akzeptanzkriterien
 
@@ -138,5 +139,26 @@ Register (Einschränkung im Vertrag §6 dokumentiert).
 2. Zustimmung des Teams zum Nachrichtenvertrag (dann Status „Entwurf“ entfernen).
 3. Gesamtlauf mit allen vier Geräten und dem echten Master im Terminal (Screenshots für die Abgabe).
 4. Optional: Gateway in `start-all.ps1` aufnehmen.
+
+## 10. LB05-Ergänzungen: Laufkennung, Ladesäule und Geräte-Mapper (Susanne Lastowicka)
+
+Stand 2026-12-13. Verbindlich sind der [Zeitreihenvertrag](../contracts/Zeitreihenvertrag-LB05.md) und der [Nachrichtenvertrag](../contracts/Nachrichtenvertrag-LB03.md). Schema-Ausbau, Wiederholungslogik und die Feldzuordnungen von PV, Batterie und Kühlhaus verantworten andere Teammitglieder.
+
+| ID | Anforderung | Umsetzung |
+|---|---|---|
+| FA-LK-01 | Jedes Gerät stellt die Master-Sitzung des berechneten Stands in Register 50–57 und einen Stand-Zähler in 58/59 bereit; 0–49 bleiben unverändert. | `Modbus.Contracts`, `Devices.Common` |
+| FA-LK-02 | Eine Lesung von 0–59 zeigt nie einen halb geschriebenen Stand. | Schreiben unter der Lesesperre von EasyModbus |
+| FA-LK-03 | Sitzung, Lauf und Modellzeit gehören zum selben Modellschritt; ein neuer Master mit gleicher Laufnummer wird erkannt. | DC-Ladesäule (übrige Geräte offen) |
+| FA-PS-01 | Der Persistenzdienst speichert Gerätestände nur mit Laufkennung und Modellzeit; `noTime`, `masterLost`, `stale` und `standalone` ergeben keinen Punkt, `invalidValue` eine Lücke statt 0. | `DeviceMessageMapper` |
+| FA-PS-02 | Je Gerätetyp eine Feldzuordnung nach der begründeten Feldliste; ungültige Nachrichten werden gemeldet und quittiert, ohne den Dienst anzuhalten. | `ChargerFieldMap`, `IDeviceFieldMap` |
+
+| ID | Kriterium | Stand 2026-12-13 | Beleg |
+|---|---|---|---|
+| AK-LK-01 | Master A, Lauf 1 → Master B, Lauf 1: kein Wert aus A landet in B. | ✅ Builder, echtes Gerät und Mapper | Tests `MessageBuilderTests`, `GatewayAgainstDeviceTests`, `ChargerMappingTests` |
+| AK-LK-02 | Gleichzeitiges Schreiben und Lesen ergibt keinen gemischten Stand. | ✅ 300 Lesungen | `ModbusDeviceServerTests` |
+| AK-PS-01 | Eine echte RabbitMQ-Nachricht der Ladesäule ist genau ein InfluxDB-Punkt mit gleicher Gerätekennung, gleichem Wert, gleicher Einheit und Simulationszeit. | ✅ | [Ladesäulen-Nachweis](../verification/lb05-charger/README.md) |
+| AK-PS-02 | Derselbe Punkt ist nach einem Neustart des Datenbankcontainers mit demselben Volume abfragbar. | ✅ | ebenda |
+| AK-PS-03 | Eine ungültige Nachricht wird gemeldet; der Dienst läuft weiter. | ✅ | ebenda, `ChargerMappingTests` |
+| AK-PS-04 | Alle vier Pflichtgeräte kommen in InfluxDB an. | ⚠️ offen: nur die Ladesäule liefert Laufkennung und hat eine Feldzuordnung | – |
 
 Vorheriger offener Viewer-Stand: [Archiv](archive/2026-11-08-viewer-einrichtung.md).

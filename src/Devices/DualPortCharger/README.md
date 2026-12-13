@@ -157,6 +157,8 @@ Die Zeile **Zeitquelle** zeigt den Zustand der Verbindung:
 
 Ein **Neustart im Master** (neue Zeit, neuer Lauf) wird übernommen: Die Modellzeit springt auf die neue Zeit,
 der Zustand der Säule (Fahrzeuge, Temperaturen, Zähler) bleibt erhalten. Die Meldung zeigt „Neustart durch den Master“.
+Ein **neuer Master-Prozess** beginnt wieder bei Lauf 1; die Säule erkennt ihn an der geänderten Master-Sitzung,
+startet ihre Schrittplanung neu und meldet „Neuer Simulations-Master“.
 
 ### Konsolenausgabe
 
@@ -399,8 +401,12 @@ Mehrteilige Werte müssen mit **einem** Schreibzugriff (FC16) auf beide Register
 - **Wirkleistung / Energie:** Summe der Netzleistung bzw. der abgegebenen Netzenergie beider Punkte (positiv, die Säule nimmt auf);
   der Energiezähler zählt seit Programmstart und läuft bei einem Neustart im Master weiter.
 - **Modellzeit:** Zeit des zuletzt berechneten Schritts; die **Sequenznummer** wächst mit jeder neuen Modellzeit. Zwei Lesezugriffe
-  mit gleicher Sequenznummer und gleichem Lauf gehören zum selben Zustand; ändert sich die Nummer zwischen Anfang und Ende
-  eines Lesevorgangs, sollte der Client noch einmal lesen (es gibt keine atomare Lesegarantie über mehrere Register).
+  mit gleicher Sequenznummer, gleichem Lauf und gleicher Master-Sitzung gehören zum selben Zustand.
+- **Laufkennung (50–59, LB05):** Die Säule schreibt die Master-Sitzung, mit der sie den Zustand berechnet hat, in 50–57
+  und den Stand-Zähler in 58 und 59 ([Modbus.Contracts](../../Modbus.Contracts/README.md#laufkennung-holding-registers-5059-lb05)).
+  Eine Lesung von 0–59 in einer Anfrage zeigt immer einen vollständigen Stand. Vor dem ersten Schritt stehen in 50–57 Nullen.
+- **Historisierung (LB05):** Welche Register in InfluxDB gespeichert werden und wie die Zähler auszuwerten sind, steht in der
+  [Feldliste DC-Ladesäule](../../../docs/contracts/Zeitreihenvertrag-LB05.md#feldliste-dc-ladesäule).
 - **Ein/Aus (16):** schaltet die Säule (wie Taste `O`); Aus stoppt die Ladung, Fahrzeuge bleiben angesteckt.
 - **Fehler zurücksetzen (17):** Schreiben von 1 setzt gestörte Punkte zurück, wenn sie unter 60 °C sind (wie Taste `R`).
   Sonst keine Wirkung, die Meldung steht in der Konsole der Säule.
